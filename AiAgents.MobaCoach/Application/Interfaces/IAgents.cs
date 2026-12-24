@@ -1,110 +1,71 @@
+using AiAgents.MobaCoach.Application.Learning;
 using AiAgents.MobaCoach.Domain.Entities;
 using AiAgents.MobaCoach.Domain.Enums;
+using AiAgents.MobaCoach.Domain.Rules;
 using AiAgents.MobaCoach.Domain.ValueObjects;
 
 namespace AiAgents.MobaCoach.Application.Interfaces;
 
-/// <summary>
-/// SENSE: Collects current game metrics for analysis.
-/// </summary>
 public interface IAnalysisAgent
 {
-    /// <summary>
-    /// Collect current metrics from the game state.
-    /// </summary>
-    Task<GameMetrics> CollectMetricsAsync(GameState state, TrainingSession session, CancellationToken ct);
+    GameMetrics CollectMetrics(GameState state, TrainingSession session);
 }
 
-/// <summary>
-/// THINK: Selects training drills based on metrics.
-/// </summary>
 public interface IRecommendationAgent
 {
-    /// <summary>
-    /// Decide which drill to focus on and why.
-    /// </summary>
     DrillRecommendation RecommendDrill(GameMetrics metrics, DrillType currentDrill, int iterationsWithoutImprovement);
 }
 
-/// <summary>
-/// THINK: Adjusts difficulty based on performance.
-/// </summary>
 public interface IDifficultyAgent
 {
-    /// <summary>
-    /// Evaluate and potentially adjust difficulty level.
-    /// </summary>
     DifficultyAdjustment EvaluateDifficulty(
-        GameMetrics metrics,
-        DifficultyLevel currentLevel,
-        DifficultySettings settings,
-        int consecutiveGoodEvaluations = 0,
-        double gameTime = 0);
+        GameMetrics metrics, DifficultyLevel currentLevel, double targetRate, int previousStreak, double gameTime);
 }
 
-/// <summary>
-/// ACT: Provides real-time advice during gameplay.
-/// </summary>
 public interface ICoachingAgent
 {
-    /// <summary>
-    /// Generate immediate advice based on current state.
-    /// </summary>
-    CoachAdviceResult? ProvideAdvice(GameMetrics metrics, GameState state, TrainingSession? session = null);
+    CoachAdviceResult? ProvideAdvice(GameMetrics metrics, GameState state, AdviceLearner learner);
 }
 
 /// <summary>
-/// Game state management.
+/// Stores training sessions
 /// </summary>
-public interface IGameStateService
+public interface ISessionStore
 {
-    /// <summary>
-    /// Get current game state for a session.
-    /// </summary>
-    GameState? GetState(Guid sessionId);
+    Task AddAsync(TrainingSession session, CancellationToken ct);
 
     /// <summary>
-    /// Create a new game state.
+    /// Write the current state of a live session, including new metrics and advice
     /// </summary>
-    GameState CreateState(Guid sessionId, DifficultyLevel difficulty);
+    Task SaveAsync(TrainingSession session, CancellationToken ct);
+
+    Task<TrainingSession?> GetAsync(Guid sessionId, CancellationToken ct);
+
+    Task<List<TrainingSession>> GetRecentAsync(string playerId, int limit, CancellationToken ct);
 
     /// <summary>
-    /// Remove game state.
+    /// Close sessions left open by a crash or restart; their game state no longer exists
     /// </summary>
-    void RemoveState(Guid sessionId);
+    Task<int> CancelUnfinishedAsync(CancellationToken ct);
 }
 
 /// <summary>
-/// Session management.
+/// Stores what the coach has learned about each player
 /// </summary>
-public interface ISessionService
+public interface IAdviceStatsStore
 {
-    /// <summary>
-    /// Create a new training session.
-    /// </summary>
-    Task<TrainingSession> CreateSessionAsync(string playerId, CancellationToken ct);
+    Task<List<AdviceEffectiveness>> LoadAsync(string playerId, CancellationToken ct);
 
     /// <summary>
-    /// Get a session by ID.
+    /// Add new observations to the stored totals
     /// </summary>
-    Task<TrainingSession?> GetSessionAsync(Guid sessionId, CancellationToken ct);
+    Task AddAsync(IReadOnlyCollection<AdviceEffectiveness> observations, CancellationToken ct);
 
-    /// <summary>
-    /// Update a session.
-    /// </summary>
-    Task UpdateSessionAsync(TrainingSession session, CancellationToken ct);
-
-    /// <summary>
-    /// Get active session for a player.
-    /// </summary>
-    Task<TrainingSession?> GetActiveSessionAsync(string playerId, CancellationToken ct);
+    Task ClearAsync(string playerId, CancellationToken ct);
 }
 
 // ========== DTOs ==========
 
-/// <summary>
-/// Result of drill recommendation.
-/// </summary>
 public record DrillRecommendation
 {
     public DrillType RecommendedDrill { get; init; }
@@ -113,9 +74,6 @@ public record DrillRecommendation
     public double Confidence { get; init; } = 1.0;
 }
 
-/// <summary>
-/// Result of difficulty evaluation.
-/// </summary>
 public record DifficultyAdjustment
 {
     public DifficultyLevel NewLevel { get; init; }
@@ -123,28 +81,17 @@ public record DifficultyAdjustment
     public string Reason { get; init; } = string.Empty;
     public bool WasAdjusted => Direction != 0;
     public bool IsGoodPerformance { get; init; }
+    public int GoodStreak { get; init; }
 }
 
-/// <summary>
-/// Result of coaching advice.
-/// </summary>
 public record CoachAdviceResult
 {
     public string Advice { get; init; } = string.Empty;
     public string Reason { get; init; } = string.Empty;
     public AdvicePriority Priority { get; init; } = AdvicePriority.Normal;
     public DateTime Timestamp { get; init; } = DateTime.UtcNow;
-    public string AdviceKey { get; init; } = string.Empty; // For tracking effectiveness
-    public string TargetMetric { get; init; } = string.Empty; // Which metric this advice targets
-}
-
-/// <summary>
-/// Priority levels for coach advice.
-/// </summary>
-public enum AdvicePriority
-{
-    Low = 0,
-    Normal = 1,
-    High = 2,
-    Urgent = 3
+    public string AdviceKey { get; init; } = string.Empty;
+    public AdviceTarget Target { get; init; }
+    public double Utility { get; init; }
+    public double LearnedEffectiveness { get; init; } = 0.5;
 }

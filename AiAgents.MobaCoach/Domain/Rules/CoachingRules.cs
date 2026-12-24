@@ -5,536 +5,320 @@ using AiAgents.MobaCoach.Domain.ValueObjects;
 namespace AiAgents.MobaCoach.Domain.Rules;
 
 /// <summary>
-/// Business rules for coaching decisions.
-/// These rules determine when to change drills, adjust difficulty, and give advice.
-/// ALL decision thresholds and logic MUST be here, NOT in the Web layer.
+/// How important advice is before any learning is taken into account
+/// </summary>
+public enum AdvicePriority
+{
+    Low = 0,
+    Normal = 1,
+    High = 2,
+    Urgent = 3
+}
+
+/// <summary>
+/// The result a piece of advice is supposed to improve, used to judge whether it worked
+/// </summary>
+public enum AdviceTarget
+{
+    LastHit,
+    Dodge,
+    Positioning,
+    Survival
+}
+
+/// <summary>
+/// Advice that fits the current situation. The coach picks one of the candidates.
+/// </summary>
+public record AdviceCandidate(
+    string Key, string Text, string Reason, AdvicePriority Priority, AdviceTarget Target);
+
+/// <summary>
+/// Which way to dodge ("up", "left", ...) and how many cells
+/// </summary>
+public record DodgeInstruction(string Direction, int Steps);
+
+/// <summary>
+/// The knowledge of an experienced MOBA coach: thresholds, drill choice, difficulty and advice.
+/// All decisions use recent form (the last 10 minions / skillshots), not lifetime averages.
 /// </summary>
 public static class CoachingRules
 {
     // ========== THRESHOLDS ==========
 
-    /// <summary>
-    /// Minimum last-hit percentage considered "acceptable"
-    /// </summary>
     public const double LastHitAcceptableThreshold = 60.0;
-
-    /// <summary>
-    /// Target last-hit percentage for advancement
-    /// </summary>
     public const double LastHitTargetThreshold = 75.0;
 
-    /// <summary>
-    /// Minimum dodge percentage considered "acceptable"
-    /// </summary>
     public const double DodgeAcceptableThreshold = 50.0;
-
-    /// <summary>
-    /// Target dodge percentage for advancement
-    /// </summary>
     public const double DodgeTargetThreshold = 70.0;
 
-    /// <summary>
-    /// Minimum positioning score considered "acceptable"
-    /// </summary>
     public const double PositioningAcceptableThreshold = 40.0;
-
-    /// <summary>
-    /// Target positioning score for advancement
-    /// </summary>
     public const double PositioningTargetThreshold = 60.0;
 
     /// <summary>
-    /// Number of iterations without improvement before changing strategy
-    /// </summary>
-    public const int MaxIterationsWithoutImprovement = 2; // Change faster if not improving
-
-    /// <summary>
-    /// Minimum improvement considered "significant"
+    /// Score gain (in points) that counts as real improvement
     /// </summary>
     public const double SignificantImprovementThreshold = 5.0;
 
     /// <summary>
-    /// Time interval for metrics evaluation (seconds)
+    /// Evaluations without progress before the coach tries a different drill
     /// </summary>
-    public const double MetricsEvaluationInterval = 15.0; // Evaluate every 15 seconds for faster feedback
+    public const int MaxIterationsWithoutImprovement = 2;
+
+    /// <summary>
+    /// Seconds between evaluations of drill and difficulty
+    /// </summary>
+    public const double MetricsEvaluationInterval = 15.0;
+
+    /// <summary>
+    /// Seconds between giving advice and judging whether it helped
+    /// </summary>
+    public const double AdviceOutcomeDelay = 5.0;
+
+    /// <summary>
+    /// Outcomes needed before a rate is trusted
+    /// </summary>
+    public const int MinSamples = 5;
+
+    public const double MinTimeBeforeDifficultyIncrease = 30.0;
+    public const int ConsecutiveGoodEvaluationsForIncrease = 2;
 
     // ========== DRILL SELECTION ==========
 
-    /// <summary>
-    /// Determine which drill to focus on based on current metrics.
-    /// Returns the drill that addresses the player's weakest area.
-    /// </summary>
     public static DrillType SelectDrill(GameMetrics metrics, DrillType currentDrill, int iterationsWithoutImprovement)
     {
-        // If stuck on current drill, try something different
         if (iterationsWithoutImprovement >= MaxIterationsWithoutImprovement && currentDrill != DrillType.None)
         {
-            return GetAlternativeDrill(currentDrill, metrics);
+            return GetAlternativeDrill(currentDrill);
         }
 
-        // Determine weakest area
-        var lastHitScore = metrics.LastHitPercentage;
-        var dodgeScore = metrics.DodgePercentage;
-        var positioningScore = metrics.PositioningScore;
+        var knowsLastHit = metrics.RecentMinions >= MinSamples;
+        var knowsDodge = metrics.RecentSkillshots >= MinSamples;
 
-        // Priority: address the most critical weakness first
-        if (dodgeScore < DodgeAcceptableThreshold && metrics.TotalSkillshotsFired > 5)
+        // Most critical weakness first
+        if (knowsDodge && metrics.RecentDodgePercentage < DodgeAcceptableThreshold) return DrillType.DodgeSkillshot;
+        if (knowsLastHit && metrics.RecentLastHitPercentage < LastHitAcceptableThreshold) return DrillType.LastHit;
+        if (metrics.PositioningScore < PositioningAcceptableThreshold) return DrillType.Positioning;
+
+        if (knowsLastHit && knowsDodge)
         {
-            return DrillType.DodgeSkillshot;
+            var onTarget = metrics.RecentLastHitPercentage >= LastHitTargetThreshold
+                           && metrics.RecentDodgePercentage >= DodgeTargetThreshold;
+            return onTarget ? DrillType.Combined : DrillType.LastHitUnderPressure;
         }
 
-        if (lastHitScore < LastHitAcceptableThreshold && metrics.TotalMinionDeaths > 5)
-        {
-            return DrillType.LastHit;
-        }
+        // The drilled skill is fine and the other one is unknown: play a drill that shows both
+        if (currentDrill == DrillType.LastHit && knowsLastHit) return DrillType.LastHitUnderPressure;
+        if (currentDrill == DrillType.DodgeSkillshot && knowsDodge) return DrillType.LastHitUnderPressure;
 
-        if (positioningScore < PositioningAcceptableThreshold)
-        {
-            return DrillType.Positioning;
-        }
-
-        // If all basics are acceptable, try combined or pressure drills
-        if (lastHitScore >= LastHitAcceptableThreshold && dodgeScore >= DodgeAcceptableThreshold)
-        {
-            return DrillType.LastHitUnderPressure;
-        }
-
-        // Default: continue current drill or start with last-hitting
         return currentDrill != DrillType.None ? currentDrill : DrillType.LastHit;
     }
 
-    /// <summary>
-    /// Get an alternative drill when current one isn't working
-    /// </summary>
-    private static DrillType GetAlternativeDrill(DrillType currentDrill, GameMetrics metrics)
+    private static DrillType GetAlternativeDrill(DrillType currentDrill) => currentDrill switch
     {
-        return currentDrill switch
-        {
-            DrillType.LastHit => DrillType.DodgeSkillshot,
-            DrillType.DodgeSkillshot => DrillType.Positioning,
-            DrillType.Positioning => DrillType.LastHit,
-            DrillType.LastHitUnderPressure => DrillType.LastHit, // Step back to basics
-            DrillType.Combined => DrillType.DodgeSkillshot,
-            _ => DrillType.LastHit
-        };
-    }
+        DrillType.LastHit => DrillType.DodgeSkillshot,
+        DrillType.DodgeSkillshot => DrillType.Positioning,
+        DrillType.Positioning => DrillType.LastHit,
+        DrillType.LastHitUnderPressure => DrillType.LastHit, // Step back to basics
+        DrillType.Combined => DrillType.DodgeSkillshot,
+        _ => DrillType.LastHit
+    };
 
     // ========== DIFFICULTY ADJUSTMENT ==========
 
     /// <summary>
-    /// Minimum game time (seconds) before difficulty can increase
+    /// Returns -1 (easier), 0 (keep) or +1 (harder)
     /// </summary>
-    public const double MinTimeBeforeDifficultyIncrease = 30.0;
-
-    /// <summary>
-    /// Minimum samples needed before adjusting difficulty
-    /// </summary>
-    public const int MinSamplesForDifficultyChange = 5;
-
-    /// <summary>
-    /// Consecutive good evaluations needed before increasing difficulty
-    /// </summary>
-    public const int ConsecutiveGoodEvaluationsForIncrease = 2;
-
-    /// <summary>
-    /// Determine if difficulty should be adjusted and in which direction.
-    /// Returns: -1 (decrease), 0 (no change), +1 (increase)
-    /// Uses gradual increase when player consistently performs well.
-    /// </summary>
+    /// <param name="goodStreak">Good evaluations in a row, including the current one</param>
     public static int ShouldAdjustDifficulty(
-        GameMetrics metrics,
-        DifficultyLevel currentLevel,
-        double targetSuccessRate,
-        int consecutiveGoodEvaluations = 0,
-        double gameTime = 0)
+        GameMetrics metrics, DifficultyLevel currentLevel, double targetSuccessRate, int goodStreak, double gameTime)
     {
-        // Need enough samples before making decisions
-        var hasEnoughLastHitData = metrics.TotalMinionDeaths >= MinSamplesForDifficultyChange;
-        var hasEnoughDodgeData = metrics.TotalSkillshotsFired >= MinSamplesForDifficultyChange;
+        if (!HasEnoughData(metrics)) return 0;
 
-        if (!hasEnoughLastHitData && !hasEnoughDodgeData)
-        {
-            return 0; // Not enough data yet
-        }
+        // One bad skill is enough to ease off, otherwise a good skill would hide it in the average
+        var isStruggling = CalculateSuccessRate(metrics) < targetSuccessRate - 0.20
+                           || (metrics.RecentMinions >= MinSamples && metrics.RecentLastHitPercentage < 35)
+                           || (metrics.RecentSkillshots >= MinSamples && metrics.RecentDodgePercentage < 35);
 
-        // Calculate current success rate
-        var successRate = CalculateSuccessRate(metrics);
+        if (isStruggling) return currentLevel > DifficultyLevel.Beginner ? -1 : 0;
 
-        // Check individual metrics
-        var lastHitGood = !hasEnoughLastHitData || metrics.LastHitPercentage >= 50;
-        var dodgeGood = !hasEnoughDodgeData || metrics.DodgePercentage >= 50;
-        var lastHitExcellent = hasEnoughLastHitData && metrics.LastHitPercentage >= 70;
-        var dodgeExcellent = hasEnoughDodgeData && metrics.DodgePercentage >= 70;
-        var lastHitTerrible = hasEnoughLastHitData && metrics.LastHitPercentage < 35;
-        var dodgeTerrible = hasEnoughDodgeData && metrics.DodgePercentage < 35;
-
-        // === DECREASE DIFFICULTY ===
-        if (currentLevel > DifficultyLevel.Beginner)
-        {
-            // Decrease if average is way below target
-            if (successRate < targetSuccessRate - 0.20)
-            {
-                return -1;
-            }
-
-            // Decrease if any individual metric is terrible
-            if (lastHitTerrible || dodgeTerrible)
-            {
-                return -1;
-            }
-        }
-
-        // === INCREASE DIFFICULTY ===
-        if (currentLevel < DifficultyLevel.Master && gameTime >= MinTimeBeforeDifficultyIncrease)
-        {
-            // Check if player is doing well overall
-            var isDoingWell = successRate >= targetSuccessRate + 0.05;
-            var hasGoodIndividualMetrics = lastHitGood && dodgeGood;
-            var hasExcellentMetrics = lastHitExcellent || dodgeExcellent;
-
-            // Gradual increase: need consecutive good evaluations
-            if (isDoingWell && hasGoodIndividualMetrics)
-            {
-                // If excellent in at least one area, increase faster
-                if (hasExcellentMetrics && consecutiveGoodEvaluations >= 1)
-                {
-                    return +1;
-                }
-
-                // Normal increase after consecutive good evaluations
-                if (consecutiveGoodEvaluations >= ConsecutiveGoodEvaluationsForIncrease)
-                {
-                    return +1;
-                }
-            }
-        }
-
-        return 0; // No change needed
+        // Requiring a streak keeps the difficulty from bouncing up and down
+        return goodStreak >= ConsecutiveGoodEvaluationsForIncrease
+               && gameTime >= MinTimeBeforeDifficultyIncrease
+               && currentLevel < DifficultyLevel.Master
+            ? 1
+            : 0;
     }
 
     /// <summary>
-    /// Check if current metrics qualify as "good" for tracking consecutive evaluations
+    /// Good = on target overall, with no known skill below 50%
     /// </summary>
-    public static bool IsGoodPerformance(GameMetrics metrics, double targetSuccessRate)
-    {
-        var successRate = CalculateSuccessRate(metrics);
-        var hasEnoughData = metrics.TotalMinionDeaths >= MinSamplesForDifficultyChange ||
-                           metrics.TotalSkillshotsFired >= MinSamplesForDifficultyChange;
+    public static bool IsGoodPerformance(GameMetrics metrics, double targetSuccessRate) =>
+        HasEnoughData(metrics)
+        && CalculateSuccessRate(metrics) >= targetSuccessRate
+        && (metrics.RecentMinions < MinSamples || metrics.RecentLastHitPercentage >= 50)
+        && (metrics.RecentSkillshots < MinSamples || metrics.RecentDodgePercentage >= 50);
 
-        if (!hasEnoughData) return false;
+    public static bool HasEnoughData(GameMetrics metrics) =>
+        metrics.RecentMinions >= MinSamples || metrics.RecentSkillshots >= MinSamples;
 
-        return successRate >= targetSuccessRate;
-    }
-
-    /// <summary>
-    /// Calculate overall success rate from metrics
-    /// </summary>
     private static double CalculateSuccessRate(GameMetrics metrics)
     {
         var rates = new List<double>();
-
-        if (metrics.TotalMinionDeaths > 0)
-        {
-            rates.Add(metrics.LastHitPercentage / 100.0);
-        }
-
-        if (metrics.TotalSkillshotsFired > 0)
-        {
-            rates.Add(metrics.DodgePercentage / 100.0);
-        }
-
-        return rates.Any() ? rates.Average() : 0.5;
+        if (metrics.RecentMinions >= MinSamples) rates.Add(metrics.RecentLastHitPercentage / 100.0);
+        if (metrics.RecentSkillshots >= MinSamples) rates.Add(metrics.RecentDodgePercentage / 100.0);
+        return rates.Count > 0 ? rates.Average() : 0.5;
     }
 
-    /// <summary>
-    /// Get the next difficulty level (up or down)
-    /// </summary>
-    public static DifficultyLevel AdjustDifficulty(DifficultyLevel current, int direction)
-    {
-        var newLevel = (int)current + direction;
-        return (DifficultyLevel)Math.Clamp(newLevel, (int)DifficultyLevel.Beginner, (int)DifficultyLevel.Master);
-    }
+    public static DifficultyLevel AdjustDifficulty(DifficultyLevel current, int direction) =>
+        (DifficultyLevel)Math.Clamp((int)current + direction, (int)DifficultyLevel.Beginner, (int)DifficultyLevel.Master);
 
-    // ========== ADVICE GENERATION ==========
+    // ========== ADVICE ==========
 
     /// <summary>
-    /// Generate real-time advice based on current game state and metrics.
-    /// Returns (advice text, reason, priority, adviceKey, targetMetric).
-    /// AdviceKey is used for tracking effectiveness.
-    /// TargetMetric indicates which metric this advice should improve.
+    /// Lists every piece of advice that fits the situation, most important first.
     /// </summary>
-    public static (string Advice, string Reason, AdvicePriority Priority, string AdviceKey, string TargetMetric)? GenerateAdvice(GameMetrics metrics, GameState state)
-    {
-        // Priority 1: Immediate danger - enemy in melee range
-        var meleeEnemy = state.Enemies
-            .Where(e => e.IsAlive && e.Type == EnemyType.Melee)
-            .Where(e => e.Position.ManhattanDistanceTo(state.Hero.Position) <= 1)
-            .FirstOrDefault();
-
-        if (meleeEnemy != null)
-        {
-            if (state.Hero.CanUseAbility2)
-            {
-                var safestDirection = FindSafestMoveDirection(state);
-                return ($"Press E + {safestDirection.ToUpper()} to escape melee enemy!",
-                        "Melee enemy is adjacent - dash away!",
-                        AdvicePriority.Urgent,
-                        "DashFromMelee",
-                        "Dodge");
-            }
-            return ("Move away from melee enemy NOW!",
-                    "Melee enemy will deal heavy damage!",
-                    AdvicePriority.Urgent,
-                    "FleeFromMelee",
-                    "Dodge");
-        }
-
-        // Priority 2: Immediate danger - skillshot incoming
-        var threateningProjectiles = state.GetThreateningProjectiles().ToList();
-        if (threateningProjectiles.Any())
-        {
-            var safestDirection = FindSafestMoveDirection(state);
-
-            if (state.Hero.CanUseAbility2)
-            {
-                var closestThreat = threateningProjectiles.Min(p =>
-                    state.Hero.Position.EuclideanDistanceTo(p.GridPosition));
-                if (closestThreat < 3)
-                {
-                    return ($"Press E + {safestDirection.ToUpper()} to dash away!",
-                            "Use double dash to escape incoming skillshot",
-                            AdvicePriority.Urgent,
-                            "DashFromSkillshot",
-                            "Dodge");
-                }
-            }
-
-            return ($"Move {safestDirection} now!",
-                    "Incoming skillshot detected - dodge it!",
-                    AdvicePriority.Urgent,
-                    "DodgeSkillshot",
-                    "Dodge");
-        }
-
-        // Priority 3: Enemy projectile incoming
-        var enemyProjectiles = state.EnemyProjectiles.Where(p => p.IsActive).ToList();
-        if (enemyProjectiles.Any())
-        {
-            var closest = enemyProjectiles
-                .Min(p => state.Hero.Position.EuclideanDistanceTo(new Position((int)p.X, (int)p.Y)));
-            if (closest < 3)
-            {
-                var safestDirection = FindSafestMoveDirection(state);
-                return ($"Dodge {safestDirection}! Enemy attack incoming!",
-                        "Ranged enemy projectile approaching",
-                        AdvicePriority.Urgent,
-                        "DodgeEnemyProjectile",
-                        "Dodge");
-            }
-        }
-
-        // Priority 4: Health warning
-        if (metrics.CurrentHealthPercentage < 30)
-        {
-            return ("Move to safe zone (left side)!",
-                    "Health critically low - avoid damage",
-                    AdvicePriority.High,
-                    "RetreatLowHealth",
-                    "Health");
-        }
-
-        // Priority 5: Enemy threat - ranged enemy in range
-        var rangedEnemy = state.Enemies
-            .Where(e => e.IsAlive && e.Type == EnemyType.Ranged)
-            .Where(e => e.IsInAttackRange(state.Hero.Position))
-            .FirstOrDefault();
-
-        if (rangedEnemy != null && state.Hero.CanAttack)
-        {
-            return ($"Attack the ranged enemy at ({rangedEnemy.Position.X},{rangedEnemy.Position.Y})!",
-                    "Kill ranged enemy before it damages you (2 hits needed)",
-                    AdvicePriority.High,
-                    "AttackRangedEnemy",
-                    "Positioning");
-        }
-
-        // Priority 6: Approaching melee enemy
-        var approachingMelee = state.Enemies
-            .Where(e => e.IsAlive && e.Type == EnemyType.Melee)
-            .Where(e => e.Position.ManhattanDistanceTo(state.Hero.Position) <= 3)
-            .FirstOrDefault();
-
-        if (approachingMelee != null)
-        {
-            if (state.Hero.CanUseAbility1)
-            {
-                return ($"Press Q to hit melee enemy at range!",
-                        "Use long-range attack on approaching melee (3-4 hits needed)",
-                        AdvicePriority.High,
-                        "QAttackMelee",
-                        "Positioning");
-            }
-            return ($"Kite the melee enemy! Attack then move away.",
-                    "Keep distance from melee - they hit hard!",
-                    AdvicePriority.Medium,
-                    "KiteMelee",
-                    "Positioning");
-        }
-
-        // Priority 7: Last-hit opportunity
-        var lastHittable = state.GetLastHittableMinions().FirstOrDefault();
-        if (lastHittable != null)
-        {
-            return ($"Press SPACE to last-hit at ({lastHittable.Position.X},{lastHittable.Position.Y})!",
-                    "Minion is in execute range - don't miss the gold!",
-                    AdvicePriority.High,
-                    "LastHitNow",
-                    "LastHit");
-        }
-
-        // Priority 8: Remote last-hit opportunity with Ability 1
-        if (state.Hero.CanUseAbility1)
-        {
-            var remoteTarget = state.Minions
-                .Where(m => m.IsAlive && m.IsEnemy)
-                .Where(m => state.Hero.Position.ManhattanDistanceTo(m.Position) <= 4)
-                .Where(m => state.Hero.Position.ManhattanDistanceTo(m.Position) > state.Hero.AttackRange)
-                .Where(m => m.IsLastHittable(state.Hero.AttackDamage))
-                .FirstOrDefault();
-
-            if (remoteTarget != null)
-            {
-                return ($"Press Q to long-range last-hit minion at ({remoteTarget.Position.X},{remoteTarget.Position.Y})!",
-                        "Use ability to secure distant CS",
-                        AdvicePriority.Medium,
-                        "QLastHit",
-                        "LastHit");
-            }
-        }
-
-        // Priority 9: Prepare for upcoming last-hit
-        var almostLastHittable = state.Minions
-            .Where(m => m.IsAlive && m.IsEnemy)
-            .Where(m => m.HealthPercentage < 50 && m.HealthPercentage > 20)
-            .OrderBy(m => m.CurrentHealth)
-            .FirstOrDefault();
-
-        if (almostLastHittable != null && !state.Hero.IsInAttackRange(almostLastHittable.Position))
-        {
-            return ($"Move towards minion at ({almostLastHittable.Position.X},{almostLastHittable.Position.Y})",
-                    "Get in range for upcoming last-hit opportunity",
-                    AdvicePriority.Low,
-                    "MoveToLastHit",
-                    "LastHit");
-        }
-
-        // Priority 10: Positioning advice
-        if (state.Hero.Position.IsInDangerZone && !state.GetLastHittableMinions().Any())
-        {
-            return ("Move back - too far forward!",
-                    "Overextended position increases death risk",
-                    AdvicePriority.Medium,
-                    "DontOverextend",
-                    "Positioning");
-        }
-
-        // Priority 11: General skill tips based on weakest area
-        if (metrics.GameTimeSeconds > 10)
-        {
-            if (metrics.DodgePercentage < DodgeAcceptableThreshold && metrics.TotalSkillshotsFired > 3)
-            {
-                return ("Focus on watching for red projectiles and moving away!",
-                        $"Dodge rate is {metrics.DodgePercentage:F0}% - needs improvement",
-                        AdvicePriority.Low,
-                        "ImproveDodge",
-                        "Dodge");
-            }
-
-            if (metrics.LastHitPercentage < LastHitAcceptableThreshold && metrics.TotalMinionDeaths > 3)
-            {
-                return ("Wait for minions to get low (yellow glow) before attacking!",
-                        $"Last-hit rate is {metrics.LastHitPercentage:F0}% - be more patient",
-                        AdvicePriority.Low,
-                        "ImproveLastHit",
-                        "LastHit");
-            }
-        }
-
-        // No urgent advice needed
-        return null;
-    }
-
-    /// <summary>
-    /// Advice priority levels
-    /// </summary>
-    public enum AdvicePriority
-    {
-        Low,
-        Medium,
-        High,
-        Urgent
-    }
-
-    /// <summary>
-    /// Find the safest direction to move to avoid threats
-    /// </summary>
-    private static string FindSafestMoveDirection(GameState state)
+    /// <param name="dodge">How to avoid the next projectile</param>
+    public static List<AdviceCandidate> GetAdviceCandidates(GameMetrics metrics, GameState state, DodgeInstruction dodge)
     {
         var hero = state.Hero;
-        var adjacentPositions = hero.Position.GetAdjacentPositions().ToList();
+        var advice = new List<AdviceCandidate>();
 
-        // Score each position based on distance from threats
-        Position bestPosition = hero.Position;
-        double bestScore = double.MinValue;
+        void Add(string key, string text, string reason, AdvicePriority priority, AdviceTarget target) =>
+            advice.Add(new AdviceCandidate(key, text, reason, priority, target));
 
-        foreach (var pos in adjacentPositions)
+        int DistanceTo(Position p) => hero.Position.ManhattanDistanceTo(p);
+
+        // ----- Immediate danger -----
+        var timeToImpact = ThreatForecast.EarliestImpact(state, hero.Position);
+        if (timeToImpact <= 1.5)
         {
-            var score = 0.0;
+            Add("DodgeSkillshot", $"Move {dodge.Direction}{(dodge.Steps > 1 ? " twice" : "")} now!",
+                $"A projectile will hit this cell in {timeToImpact:F1}s", AdvicePriority.Urgent, AdviceTarget.Dodge);
 
-            foreach (var projectile in state.Projectiles.Where(p => p.IsActive))
+            if (hero.CanUseAbility2)
             {
-                score += pos.EuclideanDistanceTo(projectile.GridPosition);
-            }
-
-            // Prefer moving towards safe zone
-            if (pos.IsInSafeZone) score += 5;
-
-            if (score > bestScore)
-            {
-                bestScore = score;
-                bestPosition = pos;
+                Add("DashFromSkillshot", $"Press E + {dodge.Direction.ToUpperInvariant()} to dash away!",
+                    $"A projectile will hit this cell in {timeToImpact:F1}s and dash is ready",
+                    AdvicePriority.Urgent, AdviceTarget.Dodge);
             }
         }
 
-        // Determine direction
-        var dx = bestPosition.X - hero.Position.X;
-        var dy = bestPosition.Y - hero.Position.Y;
+        var melee = state.Enemies.Where(e => e.IsAlive && e.Type == EnemyType.Melee)
+            .MinBy(e => DistanceTo(e.Position));
 
-        return (dx, dy) switch
+        if (melee != null && DistanceTo(melee.Position) <= 1)
         {
-            ( > 0, _) => "right",
-            ( < 0, _) => "left",
-            (_, > 0) => "down",
-            (_, < 0) => "up",
-            _ => "away"
-        };
+            var away = DirectionAwayFrom(hero.Position, melee.Position);
+
+            Add("FleeFromMelee", $"Move {away} - melee enemy!",
+                "A melee enemy is next to you and hits for heavy damage", AdvicePriority.Urgent, AdviceTarget.Survival);
+
+            if (hero.CanUseAbility2)
+            {
+                Add("DashFromMelee", $"Press E + {away.ToUpperInvariant()} to escape the melee enemy!",
+                    "A melee enemy is next to you and dash is ready", AdvicePriority.Urgent, AdviceTarget.Survival);
+            }
+        }
+
+        // ----- Important -----
+        if (metrics.CurrentHealthPercentage < 30 && !hero.Position.IsInSafeZone)
+        {
+            Add("RetreatLowHealth", "Move to the safe zone (left side)!",
+                "Health is critically low", AdvicePriority.High, AdviceTarget.Survival);
+        }
+
+        if (state.GetLastHittableMinions().FirstOrDefault() is { } ready)
+        {
+            Add("LastHitNow", $"Press SPACE to last-hit at ({ready.Position.X},{ready.Position.Y})!",
+                "One hit kills this minion - don't miss the gold", AdvicePriority.High, AdviceTarget.LastHit);
+        }
+
+        if (state.Enemies.FirstOrDefault(e => e.IsAlive && e.Type == EnemyType.Ranged
+                                              && hero.IsInAttackRange(e.Position)) is { } ranged)
+        {
+            Add("AttackRangedEnemy", $"Attack the ranged enemy at ({ranged.Position.X},{ranged.Position.Y})!",
+                "It keeps shooting until you kill it (2 hits)", AdvicePriority.High, AdviceTarget.Survival);
+        }
+
+        if (melee != null && DistanceTo(melee.Position) is > 1 and <= 4)
+        {
+            if (hero.CanUseAbility1)
+            {
+                Add("QAttackMelee", "Press Q to hit the melee enemy at range!",
+                    "Damage it before it reaches you", AdvicePriority.High, AdviceTarget.Survival);
+            }
+
+            Add("KiteMelee", "Kite the melee enemy: attack, then step away",
+                "It only hurts you when it stands on your cell", AdvicePriority.Normal, AdviceTarget.Survival);
+        }
+
+        // ----- Opportunities -----
+        var farMinion = state.Minions
+            .Where(m => m.IsAlive && m.IsLastHittable(hero.AttackDamage) && !hero.IsInAttackRange(m.Position))
+            .MinBy(m => DistanceTo(m.Position));
+
+        if (farMinion != null && hero.CanUseAbility1 && DistanceTo(farMinion.Position) <= 4)
+        {
+            Add("QLastHit", $"Press Q to last-hit the far minion at ({farMinion.Position.X},{farMinion.Position.Y})!",
+                "It is out of normal range but Q reaches it", AdvicePriority.Normal, AdviceTarget.LastHit);
+        }
+
+        var nextMinion = state.Minions
+            .Where(m => m.IsAlive && m.HealthPercentage < 60 && !hero.IsInAttackRange(m.Position))
+            .MinBy(m => m.CurrentHealth);
+
+        if (nextMinion != null)
+        {
+            Add("MoveToLastHit", $"Move towards the minion at ({nextMinion.Position.X},{nextMinion.Position.Y})",
+                "Get in range before it can be last-hit", AdvicePriority.Normal, AdviceTarget.LastHit);
+        }
+
+        if (hero.Position.IsInDangerZone && !state.GetLastHittableMinions().Any())
+        {
+            Add("DontOverextend", "Move back - you are too far forward!",
+                "There is less time to react to skillshots here", AdvicePriority.Normal, AdviceTarget.Positioning);
+        }
+
+        // ----- General tips -----
+        if (metrics.RecentSkillshots >= MinSamples && metrics.RecentDodgePercentage < DodgeAcceptableThreshold)
+        {
+            Add("ImproveDodge", "Watch for red projectiles and step up or down early",
+                $"You dodged {metrics.RecentDodgePercentage:F0}% of recent skillshots", AdvicePriority.Low, AdviceTarget.Dodge);
+        }
+
+        if (metrics.RecentMinions >= MinSamples && metrics.RecentLastHitPercentage < LastHitAcceptableThreshold)
+        {
+            Add("ImproveLastHit", "Wait for the yellow glow, then attack",
+                $"You last-hit {metrics.RecentLastHitPercentage:F0}% of recent minions", AdvicePriority.Low, AdviceTarget.LastHit);
+        }
+
+        return advice;
     }
+
+    private static string DirectionAwayFrom(Position hero, Position threat)
+    {
+        var best = hero.GetAdjacentPositions()
+            .OrderByDescending(p => p.ManhattanDistanceTo(threat))
+            .ThenBy(p => p.X) // The safe zone is on the left
+            .First();
+
+        return DirectionName(best.X - hero.X, best.Y - hero.Y);
+    }
+
+    public static string DirectionName(int dx, int dy) => (dx, dy) switch
+    {
+        (> 0, _) => "right",
+        (< 0, _) => "left",
+        (_, > 0) => "down",
+        (_, < 0) => "up",
+        _ => "away"
+    };
 
     // ========== IMPROVEMENT TRACKING ==========
 
-    /// <summary>
-    /// Check if there has been significant improvement since last evaluation
-    /// </summary>
-    public static bool HasSignificantImprovement(double currentScore, double previousScore)
-    {
-        return currentScore - previousScore >= SignificantImprovementThreshold;
-    }
+    public static bool HasSignificantImprovement(double currentScore, double previousScore) =>
+        currentScore - previousScore >= SignificantImprovementThreshold;
 
-    /// <summary>
-    /// Determine if it's time to evaluate metrics
-    /// </summary>
-    public static bool ShouldEvaluateMetrics(double gameTime, double lastEvaluationTime)
-    {
-        return gameTime - lastEvaluationTime >= MetricsEvaluationInterval;
-    }
+    public static bool ShouldEvaluateMetrics(double gameTime, double lastEvaluationTime) =>
+        gameTime - lastEvaluationTime >= MetricsEvaluationInterval;
 }

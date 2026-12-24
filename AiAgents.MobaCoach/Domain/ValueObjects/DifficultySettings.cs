@@ -42,16 +42,6 @@ public record DifficultySettings
     public int HeroDamage { get; init; }
 
     /// <summary>
-    /// Time window to last-hit a minion (seconds)
-    /// </summary>
-    public double LastHitWindow { get; init; }
-
-    /// <summary>
-    /// Reaction time given before skillshot reaches player (seconds)
-    /// </summary>
-    public double ReactionTimeAllowed { get; init; }
-
-    /// <summary>
     /// Target success rate the coach aims for (0.6-0.8 is optimal for learning)
     /// </summary>
     public double TargetSuccessRate { get; init; }
@@ -82,8 +72,6 @@ public record DifficultySettings
                 MinionSpawnInterval = 5.0,
                 EnemyCount = 1,
                 HeroDamage = 50,
-                LastHitWindow = 1.5,
-                ReactionTimeAllowed = 2.0,
                 TargetSuccessRate = 0.75,
                 EnemySpawnInterval = 60.0,  // 1 per minute
                 EnemyAttackSpeedMultiplier = 0.7  // Slower attacks
@@ -97,8 +85,6 @@ public record DifficultySettings
                 MinionSpawnInterval = 4.0,
                 EnemyCount = 1,
                 HeroDamage = 50,
-                LastHitWindow = 1.0,
-                ReactionTimeAllowed = 1.5,
                 TargetSuccessRate = 0.70,
                 EnemySpawnInterval = 50.0,
                 EnemyAttackSpeedMultiplier = 0.85
@@ -112,8 +98,6 @@ public record DifficultySettings
                 MinionSpawnInterval = 3.5,
                 EnemyCount = 2,
                 HeroDamage = 55,
-                LastHitWindow = 0.75,
-                ReactionTimeAllowed = 1.0,
                 TargetSuccessRate = 0.65,
                 EnemySpawnInterval = 45.0,
                 EnemyAttackSpeedMultiplier = 1.0
@@ -127,8 +111,6 @@ public record DifficultySettings
                 MinionSpawnInterval = 3.0,
                 EnemyCount = 2,
                 HeroDamage = 55,
-                LastHitWindow = 0.5,
-                ReactionTimeAllowed = 0.75,
                 TargetSuccessRate = 0.60,
                 EnemySpawnInterval = 40.0,
                 EnemyAttackSpeedMultiplier = 1.2
@@ -142,8 +124,6 @@ public record DifficultySettings
                 MinionSpawnInterval = 2.5,
                 EnemyCount = 3,
                 HeroDamage = 60,
-                LastHitWindow = 0.35,
-                ReactionTimeAllowed = 0.5,
                 TargetSuccessRate = 0.55,
                 EnemySpawnInterval = 35.0,
                 EnemyAttackSpeedMultiplier = 1.4

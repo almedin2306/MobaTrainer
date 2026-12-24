@@ -6,14 +6,16 @@ for training an RL agent using Stable-Baselines3.
 
 Grid: 10x5
 Agent: Must dodge incoming skillshots from the right side
-Reward: +1 for each tick survived, -10 for getting hit, bonus for successful dodges
+Reward: small bonus for each tick survived, -10 for getting hit
+
+This is a standalone experiment. The game itself uses the policy trained in C# by
+AiAgents.MobaCoach.Training, which plays the real game engine instead of this copy of it.
 """
 
 import gymnasium as gym
 from gymnasium import spaces
 import numpy as np
 from typing import Tuple, Dict, Any, Optional
-import random
 
 
 class DodgeSkillshotEnv(gym.Env):
@@ -34,9 +36,9 @@ class DodgeSkillshotEnv(gym.Env):
     
     Reward Structure:
         - +0.1 per tick survived
-        - +2.0 for successfully dodging a projectile (it leaves the screen)
-        - -10.0 for getting hit
-        - +0.5 for maintaining safe distance from projectiles
+        - +0.05 for staying on the left side (x < 3)
+        - +0.1 while every projectile is more than 2 cells away
+        - -10.0 for getting hit (ends the episode)
     """
     
     metadata = {"render_modes": ["human", "ansi"], "render_fps": 10}
@@ -185,14 +187,12 @@ class DodgeSkillshotEnv(gym.Env):
                 hit_occurred = True
                 continue
             
-            # Check if projectile left the screen
-            if proj["x"] < -1:
+            # A projectile that leaves the screen on any side was dodged
+            if not (-1 <= proj["x"] <= self.grid_width and -1 <= proj["y"] <= self.grid_height):
                 self.total_dodged += 1
                 continue
             
-            # Keep projectile if still in bounds
-            if -1 <= proj["x"] <= self.grid_width + 1:
-                new_projectiles.append(proj)
+            new_projectiles.append(proj)
         
         self.projectiles = new_projectiles
         return hit_occurred
@@ -212,12 +212,11 @@ class DodgeSkillshotEnv(gym.Env):
         if (self.time_since_last_projectile >= self.projectile_interval and 
             len(self.projectiles) < self.max_projectiles):
             
-            # Spawn from right side, aimed at hero (with some variance)
-            spawn_y = self.hero_pos[1] + random.uniform(-1, 1)
-            spawn_y = np.clip(spawn_y, 0, self.grid_height - 1)
+            # Spawn anywhere on the right side, like the game does
+            spawn_y = float(self.np_random.integers(0, self.grid_height))
             
             # Calculate velocity towards hero
-            target_y = self.hero_pos[1] + random.uniform(-0.5, 0.5)
+            target_y = self.hero_pos[1]
             dx = self.hero_pos[0] - (self.grid_width - 1)
             dy = target_y - spawn_y
             dist = np.sqrt(dx**2 + dy**2)

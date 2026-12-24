@@ -10,6 +10,7 @@ numpy>=1.24.0
 
 # For progress bars and logging
 tqdm>=4.65.0
+rich>=13.0.0
 
 # Optional: TensorBoard for training visualization
 tensorboard>=2.14.0

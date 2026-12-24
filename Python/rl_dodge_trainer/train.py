@@ -33,7 +33,7 @@ def create_env(difficulty: str = "beginner", render_mode: Optional[str] = None):
 
 def train(
     difficulty: str = "beginner",
-    total_timesteps: int = 50000,
+    total_timesteps: int = 120000,
     save_path: str = "models",
     log_path: str = "logs"
 ):
@@ -225,22 +225,23 @@ def demonstrate_improvement(difficulty: str = "beginner"):
     
     # Create environment
     env = create_env(difficulty=difficulty)
+    env.action_space.seed(0)
     
     # Test random policy (before training)
     print("\n[BEFORE] Random Policy Performance:")
     random_results = test_random_policy(env, n_episodes=5)
     
     # Train a quick model
-    print("\n[TRAINING] Training for 20,000 steps...")
-    model = train(difficulty=difficulty, total_timesteps=20000, save_path="demo_models")
+    print("\n[TRAINING] Training for 120,000 steps...")
+    model = train(difficulty=difficulty, total_timesteps=120000, save_path="demo_models")
     
     # Test trained model (after training)
     print("\n[AFTER] Trained Policy Performance:")
-    model_path = f"demo_models/ppo_dodge_{difficulty}_*/final_model"
     import glob
-    model_files = glob.glob(model_path + ".zip")
+    model_files = glob.glob(f"demo_models/ppo_dodge_{difficulty}_*/final_model.zip")
     if model_files:
-        trained_results = evaluate(model_files[0], difficulty=difficulty, n_episodes=5, render=False)
+        # The newest one: older demo runs may have left models behind
+        trained_results = evaluate(max(model_files, key=os.path.getmtime), difficulty=difficulty, n_episodes=5, render=False)
     
         # Compare
         print("\n" + "=" * 60)
@@ -285,7 +286,7 @@ def main():
     parser.add_argument("--difficulty", type=str, default="beginner",
                         choices=["beginner", "intermediate", "advanced", "expert", "master"],
                         help="Environment difficulty level")
-    parser.add_argument("--timesteps", type=int, default=50000,
+    parser.add_argument("--timesteps", type=int, default=120000,
                         help="Total training timesteps")
     parser.add_argument("--evaluate", action="store_true",
                         help="Evaluate a trained model instead of training")

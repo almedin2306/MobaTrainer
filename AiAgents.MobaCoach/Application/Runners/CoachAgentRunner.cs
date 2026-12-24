@@ -1,8 +1,8 @@
-﻿using System.Diagnostics;
-using Microsoft.Extensions.DependencyInjection;
+using System.Diagnostics;
 using AiAgents.Core.Abstractions;
 using AiAgents.MobaCoach.Application.DTOs;
 using AiAgents.MobaCoach.Application.Interfaces;
+using AiAgents.MobaCoach.Application.Learning;
 using AiAgents.MobaCoach.Domain.Entities;
 using AiAgents.MobaCoach.Domain.Enums;
 using AiAgents.MobaCoach.Domain.Rules;
@@ -11,338 +11,207 @@ using AiAgents.MobaCoach.Domain.ValueObjects;
 namespace AiAgents.MobaCoach.Application.Runners;
 
 /// <summary>
-/// Main Coach Agent Runner - orchestrates the Sense → Think → Act → Learn cycle.
-/// This runner coordinates all sub-agents and produces CoachTickResult for each tick.
-/// 
-/// IMPORTANT: This is where the agent logic lives, NOT in the Web layer.
-/// All thresholds, decisions, and state updates happen here.
+/// What the coach perceives in one tick
 /// </summary>
-public class CoachAgentRunner : IAgentRunner<CoachTickResult>
+/// <param name="Outcomes">Results of earlier advice that can now be judged</param>
+/// <param name="IsEvaluation">Whether it is time to reconsider drill and difficulty</param>
+public record CoachPercept(GameMetrics Metrics, List<AdviceOutcome> Outcomes, bool IsEvaluation);
+
+/// <summary>
+/// What the coach decided to do in one tick (null = leave as is)
+/// </summary>
+public record CoachDecision(DrillRecommendation? Drill, DifficultyAdjustment? Difficulty, CoachAdviceResult? Advice);
+
+/// <summary>
+/// What the coach can learn from one tick
+/// </summary>
+public record CoachExperience(CoachPercept Percept, CoachTickResult Result);
+
+/// <summary>
+/// The Coach Agent of one training session. The base class runs the
+/// Sense → Think → Act → Learn cycle; each phase is one method below.
+/// </summary>
+public class CoachAgentRunner : SoftwareAgent<CoachPercept, CoachDecision, CoachTickResult, CoachExperience>,
+    IAgentRunner<CoachTickResult>
 {
-    private readonly IAnalysisAgent _analysisAgent;
-    private readonly IRecommendationAgent _recommendationAgent;
-    private readonly IDifficultyAgent _difficultyAgent;
-    private readonly ICoachingAgent _coachingAgent;
-    private readonly IGameStateService _gameStateService;
-    private readonly IServiceProvider _serviceProvider;
+    private readonly TrainingSession _session;
+    private readonly GameState _state;
+    private readonly IAnalysisAgent _analysis;
+    private readonly IRecommendationAgent _recommendation;
+    private readonly IDifficultyAgent _difficulty;
+    private readonly ICoachingAgent _coaching;
+    private readonly AdviceLearner _learner;
+    private readonly AdviceOutcomeTracker _outcomes = new();
+    private readonly Stopwatch _stopwatch = new();
 
-    private Guid _activeSessionId;
-    private double _lastEvaluationTime = 0;
-
-    public bool IsActive { get; private set; } = true;
+    private double _lastEvaluationTime;
 
     public CoachAgentRunner(
-        IAnalysisAgent analysisAgent,
-        IRecommendationAgent recommendationAgent,
-        IDifficultyAgent difficultyAgent,
-        ICoachingAgent coachingAgent,
-        IGameStateService gameStateService,
-        IServiceProvider serviceProvider)
+        TrainingSession session,
+        GameState state,
+        IAnalysisAgent analysis,
+        IRecommendationAgent recommendation,
+        IDifficultyAgent difficulty,
+        ICoachingAgent coaching,
+        AdviceLearner learner)
     {
-        _analysisAgent = analysisAgent;
-        _recommendationAgent = recommendationAgent;
-        _difficultyAgent = difficultyAgent;
-        _coachingAgent = coachingAgent;
-        _gameStateService = gameStateService;
-        _serviceProvider = serviceProvider;
+        _session = session;
+        _state = state;
+        _analysis = analysis;
+        _recommendation = recommendation;
+        _difficulty = difficulty;
+        _coaching = coaching;
+        _learner = learner;
     }
 
-    /// <summary>
-    /// Set the active session for this runner.
-    /// </summary>
-    public void SetActiveSession(Guid sessionId)
+    public override string AgentName => "Coach";
+
+    public AdviceLearner Learner => _learner;
+
+    private bool HasWork => IsActive && _session.Status == SessionStatus.Active && !_state.IsPaused;
+
+    public Task<bool> HasWorkAsync(CancellationToken ct) => Task.FromResult(HasWork);
+
+    // ========== SENSE ==========
+
+    protected override Task<CoachPercept?> SenseAsync(CancellationToken ct)
     {
-        _activeSessionId = sessionId;
-        _lastEvaluationTime = 0;
+        if (!HasWork) return Task.FromResult<CoachPercept?>(null);
+
+        _stopwatch.Restart();
+
+        return Task.FromResult<CoachPercept?>(new CoachPercept(
+            _analysis.CollectMetrics(_state, _session),
+            _outcomes.CollectOutcomes(_state, _session),
+            CoachingRules.ShouldEvaluateMetrics(_state.GameTime, _lastEvaluationTime)));
     }
 
-    /// <summary>
-    /// Check if there is work to do.
-    /// </summary>
-    public Task<bool> HasWorkAsync(CancellationToken ct)
-    {
-        if (_activeSessionId == Guid.Empty) return Task.FromResult(false);
+    // ========== THINK ==========
 
-        var state = _gameStateService.GetState(_activeSessionId);
-        return Task.FromResult(state != null && !state.IsPaused);
+    protected override Task<CoachDecision> ThinkAsync(CoachPercept percept, CancellationToken ct)
+    {
+        DrillRecommendation? drill = null;
+        DifficultyAdjustment? difficulty = null;
+
+        if (percept.IsEvaluation)
+        {
+            drill = _recommendation.RecommendDrill(
+                percept.Metrics, _session.CurrentDrill, _session.IterationsWithoutImprovement);
+
+            difficulty = _difficulty.EvaluateDifficulty(
+                percept.Metrics, _session.DifficultyLevel, _state.DifficultySettings.TargetSuccessRate,
+                _session.ConsecutiveGoodEvaluations, _state.GameTime);
+        }
+
+        var advice = _coaching.ProvideAdvice(percept.Metrics, _state, _learner);
+
+        return Task.FromResult(new CoachDecision(drill, difficulty, advice));
     }
 
-    /// <summary>
-    /// Execute one tick of the coach agent cycle: Sense → Think → Act → Learn.
-    /// 
-    /// This method is:
-    /// - SHORT: Does minimal work per tick
-    /// - NON-BLOCKING: No long-running operations
-    /// - IDEMPOTENT: Returns null when no work to do
-    /// </summary>
-    public async Task<CoachTickResult?> StepAsync(CancellationToken ct)
+    // ========== ACT ==========
+
+    protected override Task<CoachTickResult> ActAsync(CoachPercept percept, CoachDecision decision, CancellationToken ct)
     {
-        var stopwatch = Stopwatch.StartNew();
-
-        // ============================================================
-        // VALIDATION: Check if we have work to do
-        // ============================================================
-        if (!IsActive || _activeSessionId == Guid.Empty)
+        if (decision.Drill is { IsChange: true } drill)
         {
-            return null;
+            _session.CurrentDrill = _state.CurrentDrill = drill.RecommendedDrill;
+            _session.DrillChanges++;
+            _session.IterationsWithoutImprovement = 0;
         }
 
-        var state = _gameStateService.GetState(_activeSessionId);
-        if (state == null || state.IsPaused)
+        if (decision.Difficulty is { } difficulty)
         {
-            return null; // No work - idempotent behavior
-        }
+            _session.ConsecutiveGoodEvaluations = difficulty.GoodStreak;
 
-        // Create a scope to access scoped services (ISessionService)
-        using var scope = _serviceProvider.CreateScope();
-        var sessionService = scope.ServiceProvider.GetRequiredService<ISessionService>();
-
-        var session = await sessionService.GetSessionAsync(_activeSessionId, ct);
-        if (session == null || session.Status != SessionStatus.Active)
-        {
-            return null; // No active session
-        }
-
-        // ============================================================
-        // SENSE PHASE: Collect current metrics
-        // ============================================================
-        var metrics = await _analysisAgent.CollectMetricsAsync(state, session, ct);
-
-        // ============================================================
-        // THINK PHASE: Make decisions based on metrics
-        // ============================================================
-        DrillRecommendation? drillRecommendation = null;
-        DifficultyAdjustment? difficultyAdjustment = null;
-        var drillChanged = false;
-        var difficultyChanged = false;
-
-        // Only evaluate drill/difficulty periodically (not every tick)
-        var shouldEvaluate = CoachingRules.ShouldEvaluateMetrics(
-            session.GameTimeSeconds,
-            _lastEvaluationTime);
-
-        if (shouldEvaluate)
-        {
-            // Recommend drill
-            drillRecommendation = _recommendationAgent.RecommendDrill(
-                metrics,
-                session.CurrentDrill,
-                session.IterationsWithoutImprovement);
-
-            if (drillRecommendation.IsChange)
+            if (difficulty.WasAdjusted)
             {
-                drillChanged = true;
+                _session.DifficultyLevel = difficulty.NewLevel;
+                _state.ApplyDifficulty(difficulty.NewLevel);
+                _session.DifficultyAdjustments++;
             }
-
-            // Evaluate difficulty with consecutive good evaluations tracking
-            difficultyAdjustment = _difficultyAgent.EvaluateDifficulty(
-                metrics,
-                session.DifficultyLevel,
-                state.DifficultySettings,
-                session.ConsecutiveGoodEvaluations,
-                session.GameTimeSeconds);
-
-            // Track consecutive good evaluations for gradual difficulty increase
-            if (difficultyAdjustment.IsGoodPerformance)
-            {
-                session.ConsecutiveGoodEvaluations++;
-            }
-            else
-            {
-                session.ConsecutiveGoodEvaluations = 0;
-            }
-
-            if (difficultyAdjustment.WasAdjusted)
-            {
-                difficultyChanged = true;
-                session.ConsecutiveGoodEvaluations = 0; // Reset after adjustment
-            }
-
-            _lastEvaluationTime = session.GameTimeSeconds;
         }
 
-        // ============================================================
-        // ACT PHASE: Apply decisions and provide advice
-        // ============================================================
-
-        // Apply drill change
-        if (drillChanged && drillRecommendation != null)
+        if (decision.Advice is { } advice)
         {
-            session.CurrentDrill = drillRecommendation.RecommendedDrill;
-            state.CurrentDrill = drillRecommendation.RecommendedDrill;
-            session.DrillChanges++;
-            session.IterationsWithoutImprovement = 0; // Reset counter on drill change
-        }
+            var record = _session.RecordAdvice(advice.Advice, advice.Reason, advice.AdviceKey);
 
-        // Apply difficulty change
-        if (difficultyChanged && difficultyAdjustment != null)
-        {
-            session.DifficultyLevel = difficultyAdjustment.NewLevel;
-            state.DifficultySettings = DifficultySettings.ForLevel(difficultyAdjustment.NewLevel);
-            session.DifficultyAdjustments++;
-        }
-
-        // Track effectiveness of previous advice before getting new advice
-        TrackAdviceEffectiveness(session, metrics);
-
-        // Get real-time advice (with learning from effectiveness)
-        var advice = _coachingAgent.ProvideAdvice(metrics, state, session);
-        var adviceGiven = advice != null;
-
-        if (adviceGiven && advice != null)
-        {
-            session.RecordAdvice(advice.Advice, advice.Reason);
-
-            // Store for effectiveness tracking
-            session.LastAdviceGiven = advice.AdviceKey;
-            session.LastAdviceTargetMetric = advice.TargetMetric;
-            session.LastAdviceMetricValue = GetMetricValue(metrics, advice.TargetMetric);
-        }
-
-        // ============================================================
-        // LEARN PHASE: Track improvement and update learning state
-        // ============================================================
-        var currentScore = metrics.OverallScore;
-        var previousScore = session.LastRecordedScore;
-        var detectedImprovement = false;
-
-        if (shouldEvaluate)
-        {
-            detectedImprovement = CoachingRules.HasSignificantImprovement(currentScore, previousScore);
-
-            if (detectedImprovement)
+            // Urgent advice may repeat every second; judge one instance at a time
+            if (!_outcomes.IsPending(advice.AdviceKey))
             {
-                // Reset no-improvement counter when we see improvement
-                session.IterationsWithoutImprovement = 0;
+                _outcomes.Watch(record, advice.Target, _state, _session);
             }
-            else if (!drillChanged)
-            {
-                // Increment counter only if drill wasn't just changed
-                session.IterationsWithoutImprovement++;
-            }
-
-            // Update tracked score
-            session.LastRecordedScore = currentScore;
-
-            // Record metrics snapshot
-            session.RecordMetrics(metrics);
         }
 
-        // Update session tick count
-        session.TickCount++;
+        _session.TickCount++;
 
-        // Persist session changes
-        await sessionService.UpdateSessionAsync(session, ct);
-
-        stopwatch.Stop();
-
-        // ============================================================
-        // BUILD RESULT: Package everything for logging/UI
-        // ============================================================
-        return new CoachTickResult
+        return Task.FromResult(new CoachTickResult
         {
-            TickId = Guid.NewGuid(),
-            Timestamp = DateTime.UtcNow,
-            Duration = stopwatch.Elapsed,
-            HadWork = true,
-            SessionId = _activeSessionId,
-            GameTime = session.GameTimeSeconds,
-            TickNumber = session.TickCount,
+            Duration = _stopwatch.Elapsed,
+            SessionId = _session.Id,
+            GameTime = _state.GameTime,
+            TickNumber = _session.TickCount,
+            WasEvaluation = percept.IsEvaluation,
 
-            // SENSE
-            Metrics = metrics,
+            Metrics = percept.Metrics,
+            DrillRecommendation = decision.Drill,
+            DifficultyAdjustment = decision.Difficulty,
+            CurrentDrill = _session.CurrentDrill,
+            CurrentDifficulty = _session.DifficultyLevel,
+            Advice = decision.Advice,
+            ConsecutiveGoodEvaluations = _session.ConsecutiveGoodEvaluations,
 
-            // THINK
-            DrillRecommendation = drillRecommendation,
-            DifficultyAdjustment = difficultyAdjustment,
+            HeroPosition = _state.Hero.Position,
+            HeroHealthPercentage = _state.Hero.HealthPercentage,
+            ActiveMinions = _state.Minions.Count,
+            ActiveProjectiles = _state.Projectiles.Count,
 
-            // ACT
-            CurrentDrill = session.CurrentDrill,
-            CurrentDifficulty = session.DifficultyLevel,
-            Advice = advice,
-
-            // LEARN
-            DetectedImprovement = detectedImprovement,
-            IterationsWithoutImprovement = session.IterationsWithoutImprovement,
-            ConsecutiveGoodEvaluations = session.ConsecutiveGoodEvaluations,
-            CurrentScore = currentScore,
-            PreviousScore = previousScore,
-
-            // Game state summary
-            HeroPosition = state.Hero.Position,
-            HeroHealthPercentage = state.Hero.HealthPercentage,
-            ActiveMinions = state.Minions.Count(m => m.IsAlive),
-            ActiveProjectiles = state.Projectiles.Count(p => p.IsActive),
-
-            // Event flags
-            DrillChanged = drillChanged,
-            DifficultyChanged = difficultyChanged,
-            AdviceGiven = adviceGiven,
-
-            Message = $"Tick #{session.TickCount}: " +
-                     (drillChanged ? $"Drill→{session.CurrentDrill} " : "") +
-                     (difficultyChanged ? $"Difficulty→{session.DifficultyLevel} " : "") +
-                     (adviceGiven ? $"Advice: {advice?.Advice}" : "")
-        };
+            DrillChanged = decision.Drill?.IsChange ?? false,
+            DifficultyChanged = decision.Difficulty?.WasAdjusted ?? false,
+            AdviceGiven = decision.Advice != null
+        });
     }
 
-    public void Stop()
+    protected override CoachExperience CreateExperience(CoachPercept percept, CoachDecision decision, CoachTickResult result) =>
+        new(percept, result);
+
+    // ========== LEARN ==========
+
+    protected override async Task LearnAsync(CoachExperience experience, CancellationToken ct)
     {
-        IsActive = false;
-    }
+        var (percept, result) = experience;
 
-    public void Resume()
-    {
-        IsActive = true;
-    }
-
-    /// <summary>
-    /// Track if previous advice was effective by checking if the target metric improved
-    /// </summary>
-    private void TrackAdviceEffectiveness(TrainingSession session, GameMetrics currentMetrics)
-    {
-        if (string.IsNullOrEmpty(session.LastAdviceGiven) || string.IsNullOrEmpty(session.LastAdviceTargetMetric))
-            return;
-
-        var currentValue = GetMetricValue(currentMetrics, session.LastAdviceTargetMetric);
-        var previousValue = session.LastAdviceMetricValue;
-
-        // Consider it effective if the metric improved by at least 5%
-        var improved = currentValue > previousValue + 5;
-
-        // Update effectiveness tracker
-        if (!session.AdviceEffectivenessTracker.ContainsKey(session.LastAdviceGiven))
+        // Which advice works for this player?
+        foreach (var outcome in percept.Outcomes)
         {
-            session.AdviceEffectivenessTracker[session.LastAdviceGiven] = new AdviceEffectiveness
-            {
-                AdviceKey = session.LastAdviceGiven
-            };
+            await _learner.LearnFromExperienceAsync(outcome, ct);
         }
 
-        var tracker = session.AdviceEffectivenessTracker[session.LastAdviceGiven];
-        tracker.TimesGiven++;
-        if (improved)
+        result.LearnedOutcomes = percept.Outcomes;
+
+        // Is the player getting better?
+        var isFirst = _session.MetricsHistory.Count == 0;
+        result.CurrentScore = percept.Metrics.OverallScore;
+        result.PreviousScore = isFirst ? result.CurrentScore : _session.LastRecordedScore;
+
+        if (percept.IsEvaluation)
         {
-            tracker.TimesEffective++;
+            result.DetectedImprovement =
+                CoachingRules.HasSignificantImprovement(result.CurrentScore, result.PreviousScore);
+
+            // Staying at a good level is not stagnation, and too little data is not evidence of it
+            var isStagnating = !result.DetectedImprovement
+                               && CoachingRules.HasEnoughData(percept.Metrics)
+                               && result.DifficultyAdjustment is { IsGoodPerformance: false };
+
+            _session.IterationsWithoutImprovement = isStagnating && !result.DrillChanged
+                ? _session.IterationsWithoutImprovement + 1
+                : 0;
+
+            _session.LastRecordedScore = result.CurrentScore;
+            _session.RecordMetrics(percept.Metrics);
+            _lastEvaluationTime = _state.GameTime;
         }
 
-        // Clear last advice
-        session.LastAdviceGiven = null;
-        session.LastAdviceTargetMetric = null;
-    }
-
-    /// <summary>
-    /// Get the value of a specific metric by name
-    /// </summary>
-    private double GetMetricValue(GameMetrics metrics, string metricName)
-    {
-        return metricName switch
-        {
-            "LastHit" => metrics.LastHitPercentage,
-            "Dodge" => metrics.DodgePercentage,
-            "Positioning" => metrics.PositioningScore,
-            "Health" => metrics.CurrentHealthPercentage,
-            _ => 0
-        };
+        result.IterationsWithoutImprovement = _session.IterationsWithoutImprovement;
     }
 }

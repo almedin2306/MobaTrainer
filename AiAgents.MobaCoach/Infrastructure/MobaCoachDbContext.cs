@@ -17,6 +17,7 @@ public class MobaCoachDbContext : DbContext
     public DbSet<TrainingSession> Sessions => Set<TrainingSession>();
     public DbSet<MetricsSnapshot> MetricsSnapshots => Set<MetricsSnapshot>();
     public DbSet<CoachAdvice> CoachAdvices => Set<CoachAdvice>();
+    public DbSet<AdviceEffectiveness> AdviceEffectiveness => Set<AdviceEffectiveness>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -61,12 +62,22 @@ public class MobaCoachDbContext : DbContext
         {
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Id).ValueGeneratedOnAdd();
+            entity.Ignore(e => e.NeedsSave);
+            entity.Property(e => e.AdviceKey).HasMaxLength(50);
             entity.Property(e => e.Advice).HasMaxLength(500);
             entity.Property(e => e.Reason).HasMaxLength(500);
             entity.Property(e => e.CurrentDrill).HasConversion<int>();
             entity.Property(e => e.CurrentDifficulty).HasConversion<int>();
             entity.HasIndex(e => e.SessionId);
             entity.HasIndex(e => e.Timestamp);
+        });
+
+        // What the coach learned, one row per player and advice type
+        modelBuilder.Entity<AdviceEffectiveness>(entity =>
+        {
+            entity.HasKey(e => new { e.PlayerId, e.AdviceKey });
+            entity.Property(e => e.PlayerId).HasMaxLength(100);
+            entity.Property(e => e.AdviceKey).HasMaxLength(50);
         });
     }
 }

@@ -222,6 +222,11 @@ public class Enemy
 /// </summary>
 public class EnemyProjectile
 {
+    /// <summary>
+    /// Distance (per axis) at which the shot hits
+    /// </summary>
+    public const double HitRadius = 0.6;
+
     public Guid Id { get; init; } = Guid.NewGuid();
     public Guid SourceEnemyId { get; init; }
     public double StartX { get; init; }
@@ -266,7 +271,7 @@ public class EnemyProjectile
     {
         var dx = Math.Abs(X - pos.X);
         var dy = Math.Abs(Y - pos.Y);
-        return dx < 0.6 && dy < 0.6;
+        return dx < HitRadius && dy < HitRadius;
     }
 
     public void Update(double deltaTime)

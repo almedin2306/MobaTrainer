@@ -1,4 +1,4 @@
-﻿using AiAgents.MobaCoach.Application.Interfaces;
+using AiAgents.MobaCoach.Application.Interfaces;
 using AiAgents.MobaCoach.Domain.Enums;
 using AiAgents.MobaCoach.Domain.Rules;
 using AiAgents.MobaCoach.Domain.ValueObjects;
@@ -6,101 +6,49 @@ using AiAgents.MobaCoach.Domain.ValueObjects;
 namespace AiAgents.MobaCoach.Application.Agents;
 
 /// <summary>
-/// THINK phase agent: Evaluates and adjusts difficulty level.
-/// Implements Dynamic Difficulty Adjustment (DDA) to keep player in optimal learning zone.
+/// Dynamic difficulty adjustment: keeps the training challenging but not overwhelming.
 /// </summary>
 public class DifficultyAgent : IDifficultyAgent
 {
-    /// <summary>
-    /// Evaluate current performance and decide if difficulty should change.
-    /// Goal: Keep player's success rate near the target (typically 60-70% for optimal learning).
-    /// </summary>
     public DifficultyAdjustment EvaluateDifficulty(
-        GameMetrics metrics,
-        DifficultyLevel currentLevel,
-        DifficultySettings settings,
-        int consecutiveGoodEvaluations = 0,
-        double gameTime = 0)
+        GameMetrics metrics, DifficultyLevel currentLevel, double targetRate, int previousStreak, double gameTime)
     {
-        // Calculate the adjustment direction using domain rules
-        var direction = CoachingRules.ShouldAdjustDifficulty(
-            metrics,
-            currentLevel,
-            settings.TargetSuccessRate,
-            consecutiveGoodEvaluations,
-            gameTime);
-
-        // Determine new level
+        var isGood = CoachingRules.IsGoodPerformance(metrics, targetRate);
+        var streak = isGood ? previousStreak + 1 : 0;
+        var direction = CoachingRules.ShouldAdjustDifficulty(metrics, currentLevel, targetRate, streak, gameTime);
         var newLevel = CoachingRules.AdjustDifficulty(currentLevel, direction);
-
-        // Check if this was a good evaluation (for tracking)
-        var isGoodPerformance = CoachingRules.IsGoodPerformance(metrics, settings.TargetSuccessRate);
-
-        // Generate reason
-        var reason = GenerateReason(metrics, currentLevel, newLevel, direction, settings.TargetSuccessRate, consecutiveGoodEvaluations);
 
         return new DifficultyAdjustment
         {
             NewLevel = newLevel,
             Direction = direction,
-            Reason = reason,
-            IsGoodPerformance = isGoodPerformance
+            IsGoodPerformance = isGood,
+            GoodStreak = direction == 0 ? streak : 0,
+            Reason = Explain(metrics, currentLevel, newLevel, direction, targetRate, streak)
         };
     }
 
-    /// <summary>
-    /// Generate human-readable reason for the adjustment.
-    /// </summary>
-    private string GenerateReason(
-        GameMetrics metrics,
-        DifficultyLevel current,
-        DifficultyLevel newLevel,
-        int direction,
-        double targetRate,
-        int consecutiveGood)
+    private static string Explain(
+        GameMetrics m, DifficultyLevel current, DifficultyLevel next, int direction, double target, int streak)
     {
-        var currentSuccessRate = CalculateSuccessRate(metrics);
-        var lastHitPct = metrics.LastHitPercentage;
-        var dodgePct = metrics.DodgePercentage;
+        var rates = $"LH: {Rate(m.RecentLastHitPercentage, m.RecentMinions)}, " +
+                    $"Dodge: {Rate(m.RecentDodgePercentage, m.RecentSkillshots)}";
 
-        if (direction == 0)
-        {
-            if (consecutiveGood > 0)
-            {
-                return $"Difficulty: {current}. Good streak: {consecutiveGood}/{CoachingRules.ConsecutiveGoodEvaluationsForIncrease}. " +
-                       $"LH: {lastHitPct:F0}%, Dodge: {dodgePct:F0}%";
-            }
-            return $"Difficulty: {current}. LH: {lastHitPct:F0}%, Dodge: {dodgePct:F0}% (target: {targetRate:P0})";
-        }
+        if (direction > 0) return $"{current} → {next}! {streak} good evaluations in a row. {rates}";
 
         if (direction < 0)
         {
-            var weakness = lastHitPct < dodgePct ? "last-hitting" : "dodging";
-            return $"⬇️ {current} → {newLevel}. Struggling with {weakness}. " +
-                   $"LH: {lastHitPct:F0}%, Dodge: {dodgePct:F0}%";
+            var dodgeIsWorse = m.RecentSkillshots > 0
+                               && (m.RecentMinions == 0 || m.RecentDodgePercentage < m.RecentLastHitPercentage);
+            return $"{current} → {next}. Struggling with {(dodgeIsWorse ? "dodging" : "last-hitting")}. {rates}";
         }
 
-        return $"⬆️ {current} → {newLevel}! Excellent performance! " +
-               $"LH: {lastHitPct:F0}%, Dodge: {dodgePct:F0}%";
+        if (!CoachingRules.HasEnoughData(m)) return $"Staying on {current}: still collecting data. {rates}";
+
+        return streak > 0
+            ? $"Staying on {current}. Good streak {streak}/{CoachingRules.ConsecutiveGoodEvaluationsForIncrease}. {rates}"
+            : $"Staying on {current} (target {target:P0}). {rates}";
     }
 
-    /// <summary>
-    /// Calculate overall success rate from metrics.
-    /// </summary>
-    private double CalculateSuccessRate(GameMetrics metrics)
-    {
-        var rates = new List<double>();
-
-        if (metrics.TotalMinionDeaths > 0)
-        {
-            rates.Add(metrics.LastHitPercentage / 100.0);
-        }
-
-        if (metrics.TotalSkillshotsFired > 0)
-        {
-            rates.Add(metrics.DodgePercentage / 100.0);
-        }
-
-        return rates.Any() ? rates.Average() : 0.5;
-    }
+    private static string Rate(double percentage, int samples) => samples == 0 ? "-" : $"{percentage:F0}%";
 }

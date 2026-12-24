@@ -71,6 +71,22 @@ public record GameMetrics
         ? (SkillshotsDodged * 100.0 / TotalSkillshotsFired)
         : 100;
 
+    // ========== RECENT FORM (rolling window, drives all coaching decisions) ==========
+
+    public int RecentMinions { get; init; }
+
+    /// <summary>
+    /// Last-hit rate over the most recent minions (0 when there is no data yet)
+    /// </summary>
+    public double RecentLastHitPercentage { get; init; }
+
+    public int RecentSkillshots { get; init; }
+
+    /// <summary>
+    /// Dodge rate over the most recent skillshots (0 when there is no data yet)
+    /// </summary>
+    public double RecentDodgePercentage { get; init; }
+
     // ========== POSITIONING METRICS ==========
 
     /// <summary>
@@ -159,10 +175,23 @@ public record GameMetrics
 
         var survivalScore = Math.Max(0, 100 - (Deaths * 20) - (DamagePerMinute / 10));
 
-        return (LastHitPercentage * lastHitWeight) +
-               (DodgePercentage * dodgeWeight) +
-               (PositioningScore * positioningWeight) +
-               (survivalScore * survivalWeight);
+        var weighted = PositioningScore * positioningWeight + survivalScore * survivalWeight;
+        var totalWeight = positioningWeight + survivalWeight;
+
+        // Skills with no data yet are left out instead of counting as 0% or 100%
+        if (RecentMinions > 0)
+        {
+            weighted += RecentLastHitPercentage * lastHitWeight;
+            totalWeight += lastHitWeight;
+        }
+
+        if (RecentSkillshots > 0)
+        {
+            weighted += RecentDodgePercentage * dodgeWeight;
+            totalWeight += dodgeWeight;
+        }
+
+        return weighted / totalWeight;
     }
 
     /// <summary>

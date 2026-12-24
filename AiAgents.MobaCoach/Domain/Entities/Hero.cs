@@ -40,7 +40,17 @@ public class Hero
     /// <summary>
     /// Movement speed (cells per second)
     /// </summary>
-    public double MoveSpeed { get; init; } = 3.0;
+    public double MoveSpeed { get; init; } = 5.0;
+
+    /// <summary>
+    /// Time since the last step (seconds)
+    /// </summary>
+    public double TimeSinceLastMove { get; set; } = 999;
+
+    /// <summary>
+    /// Whether enough time has passed to take another step
+    /// </summary>
+    public bool CanMove => TimeSinceLastMove >= 1.0 / MoveSpeed - 1e-9;
 
     /// <summary>
     /// Time between attacks (seconds)
@@ -105,6 +115,7 @@ public class Hero
         Position = startPosition;
         CurrentHealth = MaxHealth;
         TimeSinceLastAttack = AttackCooldown; // Can attack immediately
+        TimeSinceLastMove = 999;
         Ability1CooldownRemaining = 0;
         Ability2CooldownRemaining = 0;
     }
@@ -123,6 +134,7 @@ public class Hero
     public void MoveTo(Position newPosition)
     {
         Position = newPosition;
+        TimeSinceLastMove = 0;
     }
 
     /// <summary>
@@ -161,6 +173,7 @@ public class Hero
     public void UpdateCooldowns(double deltaTime)
     {
         TimeSinceLastAttack += deltaTime;
+        TimeSinceLastMove += deltaTime;
         Ability1CooldownRemaining = Math.Max(0, Ability1CooldownRemaining - deltaTime);
         Ability2CooldownRemaining = Math.Max(0, Ability2CooldownRemaining - deltaTime);
     }

@@ -47,7 +47,12 @@ public class Minion
     /// <summary>
     /// Movement speed (cells per second)
     /// </summary>
-    public double MoveSpeed { get; init; } = 1.5;
+    public double MoveSpeed { get; init; } = 0.5;
+
+    // Health and position are integers, but one 100 ms tick changes them by a fraction.
+    // The remainder is carried over; rounding it away each tick would freeze the minion in place.
+    private double _pendingDecay;
+    private double _pendingMove;
 
     /// <summary>
     /// When this minion was spawned
@@ -102,7 +107,9 @@ public class Minion
         // Minion health decays over time (allied minions attacking)
         if (IsAlive && IsEnemy)
         {
-            var decay = (int)(HealthDecayRate * deltaTime);
+            _pendingDecay += HealthDecayRate * deltaTime;
+            var decay = (int)(_pendingDecay + 1e-9);
+            _pendingDecay -= decay;
             CurrentHealth = Math.Max(0, CurrentHealth - decay);
         }
     }
@@ -112,17 +119,12 @@ public class Minion
     /// </summary>
     public void MoveTowards(Position target, double deltaTime)
     {
-        // Simple movement: move towards target based on speed
-        var distanceToMove = MoveSpeed * deltaTime;
-        var dx = target.X - Position.X;
-        var dy = target.Y - Position.Y;
-        var totalDist = Math.Sqrt(dx * dx + dy * dy);
+        _pendingMove += MoveSpeed * deltaTime;
 
-        if (totalDist > 0.1)
+        while (_pendingMove >= 1 - 1e-9)
         {
-            var moveX = (int)Math.Round(dx / totalDist * distanceToMove);
-            var moveY = (int)Math.Round(dy / totalDist * distanceToMove);
-            Position = new Position(Position.X + moveX, Position.Y + moveY);
+            _pendingMove -= 1;
+            Position = Position.MoveTowards(target);
         }
     }
 

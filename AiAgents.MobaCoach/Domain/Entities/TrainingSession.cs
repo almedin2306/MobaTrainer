@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations.Schema;
 using AiAgents.MobaCoach.Domain.Enums;
 using AiAgents.MobaCoach.Domain.ValueObjects;
 
@@ -144,33 +143,6 @@ public class TrainingSession
     /// </summary>
     public double BestScore { get; set; }
 
-    // ========== COACH LEARNING ==========
-
-    /// <summary>
-    /// Tracks effectiveness of each advice type (advice text -> success count)
-    /// Not persisted to database - only used within session
-    /// </summary>
-    [NotMapped]
-    public Dictionary<string, AdviceEffectiveness> AdviceEffectivenessTracker { get; init; } = new();
-
-    /// <summary>
-    /// Last advice given (to track if it helped)
-    /// </summary>
-    [NotMapped]
-    public string? LastAdviceGiven { get; set; }
-
-    /// <summary>
-    /// Metrics when last advice was given (to compare improvement)
-    /// </summary>
-    [NotMapped]
-    public double LastAdviceMetricValue { get; set; }
-
-    /// <summary>
-    /// Type of metric the last advice was targeting
-    /// </summary>
-    [NotMapped]
-    public string? LastAdviceTargetMetric { get; set; }
-
     // ========== NAVIGATION ==========
 
     /// <summary>
@@ -261,8 +233,8 @@ public class TrainingSession
             SessionId = Id,
             Timestamp = DateTime.UtcNow,
             GameTimeSeconds = metrics.GameTimeSeconds,
-            LastHitPercentage = metrics.LastHitPercentage,
-            DodgePercentage = metrics.DodgePercentage,
+            LastHitPercentage = metrics.RecentLastHitPercentage,
+            DodgePercentage = metrics.RecentDodgePercentage,
             PositioningScore = metrics.PositioningScore,
             OverallScore = metrics.OverallScore
         });
@@ -277,18 +249,22 @@ public class TrainingSession
     /// <summary>
     /// Record advice given by the coach
     /// </summary>
-    public void RecordAdvice(string advice, string reason)
+    public CoachAdvice RecordAdvice(string advice, string reason, string adviceKey)
     {
-        AdviceHistory.Add(new CoachAdvice
+        var record = new CoachAdvice
         {
+            AdviceKey = adviceKey,
+            GameTimeSeconds = GameTimeSeconds,
             SessionId = Id,
             Timestamp = DateTime.UtcNow,
             Advice = advice,
             Reason = reason,
             CurrentDrill = CurrentDrill,
             CurrentDifficulty = DifficultyLevel
-        });
+        };
+        AdviceHistory.Add(record);
         AdviceGiven++;
+        return record;
     }
 
     /// <summary>
@@ -340,35 +316,40 @@ public class CoachAdvice
     public string Reason { get; init; } = string.Empty;
     public DrillType CurrentDrill { get; init; }
     public DifficultyLevel CurrentDifficulty { get; init; }
+    public string AdviceKey { get; init; } = string.Empty;
+    public double GameTimeSeconds { get; init; }
+
+    /// <summary>
+    /// Whether the player's result improved after the advice (null = not enough happened to tell)
+    /// </summary>
+    public bool? WasEffective { get; set; }
+
+    /// <summary>
+    /// Set when a stored record has changed (not a database column)
+    /// </summary>
+    public bool NeedsSave { get; set; }
 }
 
 /// <summary>
-/// Tracks effectiveness of a specific type of advice
+/// What the coach has learned about one type of advice for one player.
+/// Stored in the database, so it carries over between sessions.
 /// </summary>
 public class AdviceEffectiveness
 {
-    /// <summary>
-    /// The advice category/key
-    /// </summary>
+    public string PlayerId { get; init; } = string.Empty;
+
     public string AdviceKey { get; init; } = string.Empty;
 
     /// <summary>
-    /// Number of times this advice was given
+    /// How often the outcome of this advice could be judged
     /// </summary>
     public int TimesGiven { get; set; }
 
-    /// <summary>
-    /// Number of times the player improved after receiving this advice
-    /// </summary>
     public int TimesEffective { get; set; }
 
     /// <summary>
-    /// Effectiveness rate (0-1)
+    /// Estimated chance that the advice helps. Starts at 50% and moves with evidence
+    /// (mean of a Beta(1,1) prior), so one lucky result does not count as certainty.
     /// </summary>
-    public double EffectivenessRate => TimesGiven > 0 ? (double)TimesEffective / TimesGiven : 0.5;
-
-    /// <summary>
-    /// Priority boost based on effectiveness (-0.5 to +0.5)
-    /// </summary>
-    public double PriorityBoost => (EffectivenessRate - 0.5);
+    public double EffectivenessRate => (TimesEffective + 1.0) / (TimesGiven + 2.0);
 }

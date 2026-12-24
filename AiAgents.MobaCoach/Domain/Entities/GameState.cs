@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using AiAgents.MobaCoach.Domain.Enums;
+using AiAgents.MobaCoach.Domain.Rules;
 using AiAgents.MobaCoach.Domain.ValueObjects;
 
 namespace AiAgents.MobaCoach.Domain.Entities;
@@ -52,7 +54,7 @@ public class GameState
     /// <summary>
     /// Current difficulty settings
     /// </summary>
-    public DifficultySettings DifficultySettings { get; set; } = DifficultySettings.ForLevel(DifficultyLevel.Beginner);
+    public DifficultySettings DifficultySettings { get; private set; } = DifficultySettings.ForLevel(DifficultyLevel.Beginner);
 
     /// <summary>
     /// Current drill type
@@ -77,12 +79,44 @@ public class GameState
     /// <summary>
     /// Random number generator for game mechanics
     /// </summary>
-    private readonly Random _random = new();
+    /// <summary>
+    /// Source of randomness; inject a seeded instance for reproducible simulations
+    /// </summary>
+    public Random Random { get; init; } = new();
 
     /// <summary>
     /// Queue of pending player actions
     /// </summary>
-    public Queue<PlayerAction> PendingActions { get; init; } = new();
+    public ConcurrentQueue<PlayerAction> PendingActions { get; init; } = new();
+
+    /// <summary>
+    /// Cell the hero is walking to, one step at a time (null = standing still)
+    /// </summary>
+    public Position? MoveTarget { get; set; }
+
+    /// <summary>
+    /// Seconds until the next enemy spawn, drawn once per spawn
+    /// </summary>
+    public double NextEnemySpawnInterval { get; set; }
+
+    /// <summary>
+    /// Outcome of the most recent minions (true = last-hit, false = missed)
+    /// </summary>
+    public RollingWindow RecentLastHits { get; } = new(10);
+
+    /// <summary>
+    /// Outcome of the most recent skillshots (true = dodged, false = hit)
+    /// </summary>
+    public RollingWindow RecentDodges { get; } = new(10);
+
+    /// <summary>
+    /// Positioning score smoothed over the last few seconds
+    /// </summary>
+    public double SmoothedPositioning { get; set; } = 50;
+
+    public long TotalTicks { get; set; }
+    public long SafeZoneTicks { get; set; }
+    public int DangerZoneEntries { get; set; }
 
     /// <summary>
     /// Whether the game is paused
@@ -139,6 +173,18 @@ public class GameState
     // ========== METHODS ==========
 
     /// <summary>
+    /// Switch difficulty and start measuring from scratch: results from the old level
+    /// say nothing about how the player copes with the new one
+    /// </summary>
+    public void ApplyDifficulty(DifficultyLevel level)
+    {
+        DifficultySettings = DifficultySettings.ForLevel(level);
+        Hero.AttackDamage = DifficultySettings.HeroDamage;
+        RecentLastHits.Clear();
+        RecentDodges.Clear();
+    }
+
+    /// <summary>
     /// Reset per-tick stats
     /// </summary>
     public void ResetTickStats()
@@ -158,6 +204,8 @@ public class GameState
     /// </summary>
     public void EnqueueAction(PlayerAction action)
     {
+        // A held key or a misbehaving client must not build an unbounded backlog
+        if (PendingActions.Count >= 20) return;
         PendingActions.Enqueue(action);
     }
 
@@ -181,11 +229,11 @@ public class GameState
 
         if (availableYPositions.Count == 0) return;
 
-        var y = availableYPositions[_random.Next(availableYPositions.Count)];
+        var y = availableYPositions[Random.Next(availableYPositions.Count)];
         var position = new Position(Position.GridWidth - 1, y);
 
         // Randomly choose enemy type
-        var isRanged = _random.NextDouble() < 0.5;
+        var isRanged = Random.NextDouble() < 0.5;
         var attackSpeedMultiplier = DifficultySettings.EnemyAttackSpeedMultiplier;
 
         var enemy = isRanged
@@ -239,7 +287,7 @@ public class GameState
             return;
         }
 
-        var y = availableYPositions[_random.Next(availableYPositions.Count)];
+        var y = availableYPositions[Random.Next(availableYPositions.Count)];
         var minion = Minion.CreateEnemy(
             new Position(Position.GridWidth - 2, y),
             DifficultySettings.MinionHp
@@ -255,7 +303,7 @@ public class GameState
     {
         // Fire from right side aimed at hero
         var spawnX = Position.GridWidth - 1;
-        var spawnY = _random.Next(0, Position.GridHeight);
+        var spawnY = Random.Next(0, Position.GridHeight);
 
         var projectile = Projectile.CreateAimedAt(
             new Position(spawnX, spawnY),
@@ -305,19 +353,7 @@ public class GameState
     /// </summary>
     public bool WillProjectileHitPosition(Projectile projectile, Position position, double timeWindow)
     {
-        // Simulate projectile movement to see if it will hit
-        var futureX = projectile.X + projectile.VelocityX * timeWindow;
-        var futureY = projectile.Y + projectile.VelocityY * timeWindow;
-
-        // Check if the path crosses the position
-        var dx = Math.Abs(projectile.X - position.X);
-        var dy = Math.Abs(projectile.Y - position.Y);
-        var futureDx = Math.Abs(futureX - position.X);
-        var futureDy = Math.Abs(futureY - position.Y);
-
-        // If distance is decreasing and will be within hitbox
-        return (futureDx < dx || futureDy < dy) &&
-               (futureDx <= projectile.Width || futureDy <= projectile.Width);
+        return ThreatForecast.TimeToImpact(projectile, position) <= timeWindow;
     }
 
     /// <summary>
@@ -334,15 +370,16 @@ public class GameState
     /// <summary>
     /// Initialize the game state for a new session
     /// </summary>
-    public static GameState CreateNew(Guid sessionId, DifficultyLevel difficulty = DifficultyLevel.Beginner)
+    public static GameState CreateNew(Guid sessionId, DifficultyLevel difficulty = DifficultyLevel.Beginner, Random? random = null)
     {
         var state = new GameState
         {
             SessionId = sessionId,
             GameTime = 0,
-            DifficultySettings = DifficultySettings.ForLevel(difficulty)
+            Random = random ?? new Random()
         };
 
+        state.ApplyDifficulty(difficulty);
         state.Hero.Initialize(new Position(1, 2));
         return state;
     }
@@ -355,6 +392,12 @@ public record PlayerAction
 {
     public PlayerActionType Type { get; init; }
     public Position? TargetPosition { get; init; }
+
+    /// <summary>
+    /// Keyboard step (dx, dy), resolved against the hero position when the action is processed
+    /// </summary>
+    public (int Dx, int Dy)? Direction { get; init; }
+
     public Guid? TargetId { get; init; }
     public DateTime Timestamp { get; init; } = DateTime.UtcNow;
 }
