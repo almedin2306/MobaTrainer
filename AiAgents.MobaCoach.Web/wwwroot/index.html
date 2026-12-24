@@ -1,0 +1,1446 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MOBA Training Platform - Coach Agent</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/microsoft-signalr/8.0.0/signalr.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+            color: #fff;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+        }
+
+        header {
+            text-align: center;
+            margin-bottom: 20px;
+        }
+
+            header h1 {
+                font-size: 2rem;
+                color: #00d9ff;
+                text-shadow: 0 0 10px rgba(0, 217, 255, 0.5);
+            }
+
+            header p {
+                color: #888;
+                margin-top: 5px;
+            }
+
+        .main-layout {
+            display: grid;
+            grid-template-columns: 250px 1fr 300px;
+            gap: 20px;
+        }
+
+        /* Left Panel - Controls */
+        .controls-panel {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 10px;
+            padding: 20px;
+        }
+
+            .controls-panel h2 {
+                color: #00d9ff;
+                margin-bottom: 15px;
+                font-size: 1.1rem;
+            }
+
+        .btn {
+            width: 100%;
+            padding: 12px;
+            margin-bottom: 10px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 1rem;
+            font-weight: bold;
+            transition: all 0.3s;
+        }
+
+        .btn-primary {
+            background: linear-gradient(135deg, #00d9ff, #0099cc);
+            color: #000;
+        }
+
+        .btn-success {
+            background: linear-gradient(135deg, #00ff88, #00cc6a);
+            color: #000;
+        }
+
+        .btn-danger {
+            background: linear-gradient(135deg, #ff4444, #cc0000);
+            color: #fff;
+        }
+
+        .btn-warning {
+            background: linear-gradient(135deg, #ffaa00, #cc8800);
+            color: #000;
+        }
+
+        .btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(0, 0, 0, 0.3);
+        }
+
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .status-box {
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 5px;
+            padding: 10px;
+            margin-top: 15px;
+        }
+
+        .status-item {
+            display: flex;
+            justify-content: space-between;
+            padding: 5px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+            .status-item:last-child {
+                border-bottom: none;
+            }
+
+        .status-label {
+            color: #888;
+        }
+
+        .status-value {
+            color: #00d9ff;
+            font-weight: bold;
+        }
+
+        /* Center - Game Canvas */
+        .game-panel {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 10px;
+            padding: 20px;
+        }
+
+        .game-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 15px;
+        }
+
+            .game-header h2 {
+                color: #00d9ff;
+            }
+
+        .game-time {
+            font-size: 1.5rem;
+            color: #ffaa00;
+        }
+
+        #gameCanvas {
+            width: 100%;
+            background: #0a0a1a;
+            border-radius: 10px;
+            border: 2px solid #00d9ff;
+            cursor: crosshair;
+        }
+
+        .instructions {
+            margin-top: 15px;
+            padding: 15px;
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 5px;
+            font-size: 0.9rem;
+        }
+
+            .instructions h3 {
+                color: #00d9ff;
+                margin-bottom: 10px;
+            }
+
+            .instructions ul {
+                list-style: none;
+            }
+
+            .instructions li {
+                padding: 3px 0;
+                color: #aaa;
+            }
+
+            .instructions kbd {
+                background: #333;
+                padding: 2px 6px;
+                border-radius: 3px;
+                color: #00d9ff;
+            }
+
+        /* Right Panel - Coach & Metrics */
+        .coach-panel {
+            background: rgba(255, 255, 255, 0.05);
+            border-radius: 10px;
+            padding: 20px;
+        }
+
+            .coach-panel h2 {
+                color: #00d9ff;
+                margin-bottom: 15px;
+            }
+
+        .advice-box {
+            background: linear-gradient(135deg, rgba(0, 217, 255, 0.2), rgba(0, 153, 204, 0.2));
+            border: 1px solid #00d9ff;
+            border-radius: 10px;
+            padding: 15px;
+            margin-bottom: 15px;
+            min-height: 80px;
+        }
+
+            .advice-box.urgent {
+                background: linear-gradient(135deg, rgba(255, 68, 68, 0.3), rgba(204, 0, 0, 0.3));
+                border-color: #ff4444;
+                animation: pulse 1s infinite;
+            }
+
+        @keyframes pulse {
+            0%, 100% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.7;
+            }
+        }
+
+        .advice-text {
+            font-size: 1.1rem;
+            font-weight: bold;
+            margin-bottom: 5px;
+        }
+
+        .advice-reason {
+            font-size: 0.85rem;
+            color: #888;
+        }
+
+        .metrics-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            margin-bottom: 15px;
+        }
+
+        .metric-card {
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 8px;
+            padding: 12px;
+            text-align: center;
+        }
+
+        .metric-value {
+            font-size: 1.5rem;
+            font-weight: bold;
+            color: #00ff88;
+        }
+
+            .metric-value.warning {
+                color: #ffaa00;
+            }
+
+            .metric-value.danger {
+                color: #ff4444;
+            }
+
+        .metric-label {
+            font-size: 0.8rem;
+            color: #888;
+            margin-top: 5px;
+        }
+
+        .drill-info {
+            background: rgba(0, 0, 0, 0.3);
+            border-radius: 8px;
+            padding: 15px;
+            margin-bottom: 15px;
+        }
+
+        .drill-name {
+            font-size: 1.2rem;
+            color: #00d9ff;
+            margin-bottom: 5px;
+        }
+
+        .difficulty-badge {
+            display: inline-block;
+            padding: 3px 10px;
+            border-radius: 20px;
+            font-size: 0.8rem;
+            font-weight: bold;
+        }
+
+            .difficulty-badge.beginner {
+                background: #00ff88;
+                color: #000;
+            }
+
+            .difficulty-badge.intermediate {
+                background: #88ff00;
+                color: #000;
+            }
+
+            .difficulty-badge.advanced {
+                background: #ffaa00;
+                color: #000;
+            }
+
+            .difficulty-badge.expert {
+                background: #ff6600;
+                color: #000;
+            }
+
+            .difficulty-badge.master {
+                background: #ff0044;
+                color: #fff;
+            }
+
+        .log-box {
+            background: rgba(0, 0, 0, 0.5);
+            border-radius: 5px;
+            padding: 10px;
+            max-height: 200px;
+            overflow-y: auto;
+            font-family: monospace;
+            font-size: 0.8rem;
+        }
+
+        .log-entry {
+            padding: 3px 0;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+        }
+
+            .log-entry.advice {
+                color: #00d9ff;
+            }
+
+            .log-entry.drill {
+                color: #ff00ff;
+            }
+
+            .log-entry.difficulty {
+                color: #ffaa00;
+            }
+
+            .log-entry.hit {
+                color: #ff4444;
+            }
+
+            .log-entry.dodge {
+                color: #00ff88;
+            }
+
+        /* Connection status */
+        .connection-status {
+            position: fixed;
+            top: 10px;
+            right: 10px;
+            padding: 8px 15px;
+            border-radius: 20px;
+            font-size: 0.85rem;
+            font-weight: bold;
+        }
+
+            .connection-status.connected {
+                background: #00ff88;
+                color: #000;
+            }
+
+            .connection-status.disconnected {
+                background: #ff4444;
+                color: #fff;
+            }
+
+            .connection-status.connecting {
+                background: #ffaa00;
+                color: #000;
+            }
+    </style>
+</head>
+<body>
+    <div class="connection-status disconnected" id="connectionStatus">Disconnected</div>
+
+    <div class="container">
+        <header>
+            <h1>🎮 MOBA Training Platform</h1>
+            <p>AI Coach Agent - Sense → Think → Act → Learn</p>
+        </header>
+
+        <div class="main-layout">
+            <!-- Left Panel - Controls -->
+            <div class="controls-panel">
+                <h2>⚙️ Session Controls</h2>
+
+                <button class="btn btn-primary" id="btnCreate" onclick="createSession()">
+                    Create Session
+                </button>
+
+                <button class="btn btn-success" id="btnStart" onclick="startSession()" disabled>
+                    ▶️ Start Training
+                </button>
+
+                <button class="btn btn-warning" id="btnPause" onclick="pauseSession()" disabled>
+                    ⏸️ Pause
+                </button>
+
+                <button class="btn btn-danger" id="btnStop" onclick="stopSession()" disabled>
+                    ⏹️ Stop Session
+                </button>
+
+                <div class="status-box">
+                    <h3 style="color: #00d9ff; margin-bottom: 10px;">Session Info</h3>
+                    <div class="status-item">
+                        <span class="status-label">Session ID:</span>
+                        <span class="status-value" id="sessionId">-</span>
+                    </div>
+                    <div class="status-item">
+                        <span class="status-label">Status:</span>
+                        <span class="status-value" id="sessionStatus">Not Started</span>
+                    </div>
+                    <div class="status-item">
+                        <span class="status-label">Player:</span>
+                        <span class="status-value" id="playerId">default</span>
+                    </div>
+                </div>
+
+                <div class="status-box" style="margin-top: 15px;">
+                    <h3 style="color: #00d9ff; margin-bottom: 10px;">Hero Stats</h3>
+                    <div class="status-item">
+                        <span class="status-label">Health:</span>
+                        <span class="status-value" id="heroHealth">100%</span>
+                    </div>
+                    <div class="status-item">
+                        <span class="status-label">Position:</span>
+                        <span class="status-value" id="heroPosition">(1, 2)</span>
+                    </div>
+                    <div class="status-item">
+                        <span class="status-label">Deaths:</span>
+                        <span class="status-value" id="deaths">0</span>
+                    </div>
+                    <div class="status-item">
+                        <span class="status-label">Enemies Killed:</span>
+                        <span class="status-value" id="enemiesKilled" style="color: #9933ff;">0</span>
+                    </div>
+                </div>
+
+                <div class="status-box" style="margin-top: 15px;">
+                    <h3 style="color: #00d9ff; margin-bottom: 10px;">⚡ Abilities</h3>
+                    <div class="status-item">
+                        <span class="status-label">[Q] Long Range:</span>
+                        <span class="status-value" id="ability1Status">Ready</span>
+                    </div>
+                    <div class="status-item">
+                        <span class="status-label">[E] Dash:</span>
+                        <span class="status-value" id="ability2Status">Ready</span>
+                    </div>
+                    <div class="status-item">
+                        <span class="status-label">Dash Ready:</span>
+                        <span class="status-value" id="dashStatus">-</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Center - Game Canvas -->
+            <div class="game-panel">
+                <div class="game-header">
+                    <h2>🎯 Training Arena (10×5 Grid)</h2>
+                    <div class="game-time" id="gameTime">00:00</div>
+                </div>
+
+                <canvas id="gameCanvas" width="800" height="400"></canvas>
+
+                <div class="instructions">
+                    <h3>📖 Controls</h3>
+                    <ul>
+                        <li><kbd>Click</kbd> - Move hero to position</li>
+                        <li><kbd>W/A/S/D</kbd> or <kbd>Arrow Keys</kbd> - Move hero</li>
+                        <li><kbd>Space</kbd> - Attack nearest target</li>
+                        <li><kbd>Q</kbd> - Long-range attack (4 squares, 15s CD)</li>
+                        <li><kbd>E</kbd> - Double dash (next move = 2 squares, 20s CD)</li>
+                    </ul>
+                </div>
+            </div>
+
+            <!-- Right Panel - Coach & Metrics -->
+            <div class="coach-panel">
+                <h2>🤖 AI Coach</h2>
+
+                <div class="advice-box" id="adviceBox">
+                    <div class="advice-text" id="adviceText">Waiting for session to start...</div>
+                    <div class="advice-reason" id="adviceReason"></div>
+                </div>
+
+                <div class="drill-info">
+                    <div class="drill-name" id="drillName">No Drill Selected</div>
+                    <span class="difficulty-badge beginner" id="difficultyBadge">Beginner</span>
+                    <span class="streak-badge" id="streakBadge" style="display:none;">🔥 0</span>
+                </div>
+
+                <h3 style="color: #00d9ff; margin-bottom: 10px;">📊 Performance Metrics</h3>
+                <div class="metrics-grid">
+                    <div class="metric-card">
+                        <div class="metric-value" id="dodgePercent">0%</div>
+                        <div class="metric-label">Dodge Rate</div>
+                    </div>
+                    <div class="metric-card">
+                        <div class="metric-value" id="lastHitPercent">0%</div>
+                        <div class="metric-label">Last-Hit Rate</div>
+                    </div>
+                    <div class="metric-card">
+                        <div class="metric-value" id="overallScore">0</div>
+                        <div class="metric-label">Overall Score</div>
+                    </div>
+                    <div class="metric-card">
+                        <div class="metric-value" id="positionScore">0</div>
+                        <div class="metric-label">Positioning</div>
+                    </div>
+                </div>
+
+                <!-- Metrics History Chart -->
+                <h3 style="color: #00d9ff; margin: 15px 0 10px;">📈 Progress Over Time</h3>
+                <canvas id="metricsChart" width="380" height="120" style="background: #0a0a1a; border-radius: 8px; margin-bottom: 10px;"></canvas>
+
+                <!-- Decision Log Panel -->
+                <h3 style="color: #00d9ff; margin: 15px 0 10px;">🧠 AI Decision Log</h3>
+                <div class="decision-log" id="decisionLog" style="height: 150px; overflow-y: auto; background: #0a0a1a; border-radius: 8px; padding: 10px; font-size: 11px; font-family: monospace;">
+                    <div style="color: #666;">Waiting for coach decisions...</div>
+                </div>
+
+                <h3 style="color: #00d9ff; margin: 15px 0 10px;">📜 Event Log</h3>
+                <div class="log-box" id="logBox"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // ============================================================
+        // CONFIGURATION
+        // ============================================================
+        const GRID_WIDTH = 10;
+        const GRID_HEIGHT = 5;
+        const API_BASE = '/api/session';
+
+        // ============================================================
+        // STATE
+        // ============================================================
+        let connection = null;
+        let sessionId = null;
+        let gameState = null;
+        let canvas, ctx;
+        let cellWidth, cellHeight;
+
+        // Metrics history for chart
+        let metricsHistory = [];
+        const MAX_HISTORY_POINTS = 30;
+        let metricsChartCtx = null;
+
+        // Decision log entries
+        let decisionLogEntries = [];
+        const MAX_DECISION_LOG_ENTRIES = 20;
+
+        // ============================================================
+        // INITIALIZATION
+        // ============================================================
+        document.addEventListener('DOMContentLoaded', () => {
+            initCanvas();
+            initMetricsChart();
+            initSignalR();
+            initKeyboardControls();
+            drawEmptyGrid();
+        });
+
+        function initMetricsChart() {
+            const chartCanvas = document.getElementById('metricsChart');
+            if (chartCanvas) {
+                metricsChartCtx = chartCanvas.getContext('2d');
+                drawMetricsChart();
+            }
+        }
+
+        function initCanvas() {
+            canvas = document.getElementById('gameCanvas');
+            ctx = canvas.getContext('2d');
+            cellWidth = canvas.width / GRID_WIDTH;
+            cellHeight = canvas.height / GRID_HEIGHT;
+
+            // Mouse click handler
+            canvas.addEventListener('click', (e) => {
+                if (!sessionId || !connection) return;
+
+                const rect = canvas.getBoundingClientRect();
+                const x = Math.floor((e.clientX - rect.left) / (rect.width / GRID_WIDTH));
+                const y = Math.floor((e.clientY - rect.top) / (rect.height / GRID_HEIGHT));
+
+                connection.invoke('Move', x, y).catch(err => console.error(err));
+            });
+        }
+
+        function initKeyboardControls() {
+            document.addEventListener('keydown', (e) => {
+                if (!sessionId || !connection) return;
+
+                switch (e.key.toLowerCase()) {
+                    case 'w':
+                    case 'arrowup':
+                        connection.invoke('KeyboardMove', 'up');
+                        break;
+                    case 's':
+                    case 'arrowdown':
+                        connection.invoke('KeyboardMove', 'down');
+                        break;
+                    case 'a':
+                    case 'arrowleft':
+                        connection.invoke('KeyboardMove', 'left');
+                        break;
+                    case 'd':
+                    case 'arrowright':
+                        connection.invoke('KeyboardMove', 'right');
+                        break;
+                    case ' ':
+                        e.preventDefault();
+                        connection.invoke('AttackNearest');
+                        addLog('⚔️ Attack!', 'dodge');
+                        break;
+                    case 'q':
+                        connection.invoke('UseAbility1');
+                        addLog('🎯 Used Q - Long-range attack!', 'advice');
+                        break;
+                    case 'e':
+                        connection.invoke('UseAbility2');
+                        addLog('💨 Used E - Double dash ready!', 'advice');
+                        break;
+                }
+            });
+        }
+
+        // ============================================================
+        // SIGNALR CONNECTION
+        // ============================================================
+        function initSignalR() {
+            updateConnectionStatus('connecting');
+
+            connection = new signalR.HubConnectionBuilder()
+                .withUrl('/gamehub')
+                .withAutomaticReconnect()
+                .build();
+
+            // Register event handlers
+            connection.on('GameState', handleGameState);
+            connection.on('CoachAdvice', handleCoachAdvice);
+            connection.on('MetricsUpdate', handleMetricsUpdate);
+            connection.on('DrillChanged', handleDrillChanged);
+            connection.on('DifficultyChanged', handleDifficultyChanged);
+            connection.on('JoinedSession', handleJoinedSession);
+            connection.on('DecisionLog', handleDecisionLog);
+            connection.on('Error', handleError);
+
+            connection.onclose(() => updateConnectionStatus('disconnected'));
+            connection.onreconnecting(() => updateConnectionStatus('connecting'));
+            connection.onreconnected(() => updateConnectionStatus('connected'));
+
+            connection.start()
+                .then(() => {
+                    updateConnectionStatus('connected');
+                    console.log('SignalR connected');
+                })
+                .catch(err => {
+                    console.error('SignalR connection error:', err);
+                    updateConnectionStatus('disconnected');
+                });
+        }
+
+        function updateConnectionStatus(status) {
+            const el = document.getElementById('connectionStatus');
+            el.className = 'connection-status ' + status;
+            el.textContent = status.charAt(0).toUpperCase() + status.slice(1);
+        }
+
+        // ============================================================
+        // API CALLS
+        // ============================================================
+        async function createSession() {
+            try {
+                const response = await fetch(API_BASE, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ playerId: 'default' })
+                });
+
+                const data = await response.json();
+                sessionId = data.sessionId;
+
+                document.getElementById('sessionId').textContent = sessionId.substring(0, 8) + '...';
+                document.getElementById('sessionStatus').textContent = data.status;
+
+                // Join SignalR group
+                await connection.invoke('JoinSession', sessionId);
+
+                // Update buttons
+                document.getElementById('btnCreate').disabled = true;
+                document.getElementById('btnStart').disabled = false;
+
+                addLog('Session created', 'advice');
+            } catch (err) {
+                console.error('Error creating session:', err);
+                addLog('Error: ' + err.message, 'hit');
+            }
+        }
+
+        async function startSession() {
+            try {
+                const response = await fetch(`${API_BASE}/${sessionId}/start`, { method: 'POST' });
+                const data = await response.json();
+
+                document.getElementById('sessionStatus').textContent = data.status;
+                document.getElementById('btnStart').disabled = true;
+                document.getElementById('btnPause').disabled = false;
+                document.getElementById('btnStop').disabled = false;
+
+                addLog('Training started! Good luck!', 'advice');
+            } catch (err) {
+                console.error('Error starting session:', err);
+            }
+        }
+
+        async function pauseSession() {
+            try {
+                await fetch(`${API_BASE}/${sessionId}/pause`, { method: 'POST' });
+                document.getElementById('sessionStatus').textContent = 'Paused';
+                document.getElementById('btnPause').textContent = '▶️ Resume';
+                document.getElementById('btnPause').onclick = resumeSession;
+                addLog('Session paused', 'advice');
+            } catch (err) {
+                console.error('Error pausing session:', err);
+            }
+        }
+
+        async function resumeSession() {
+            try {
+                await fetch(`${API_BASE}/${sessionId}/resume`, { method: 'POST' });
+                document.getElementById('sessionStatus').textContent = 'Active';
+                document.getElementById('btnPause').textContent = '⏸️ Pause';
+                document.getElementById('btnPause').onclick = pauseSession;
+                addLog('Session resumed', 'advice');
+            } catch (err) {
+                console.error('Error resuming session:', err);
+            }
+        }
+
+        async function stopSession() {
+            try {
+                await fetch(`${API_BASE}/${sessionId}/stop`, { method: 'POST' });
+                document.getElementById('sessionStatus').textContent = 'Completed';
+                document.getElementById('btnPause').disabled = true;
+                document.getElementById('btnStop').disabled = true;
+                document.getElementById('btnCreate').disabled = false;
+
+                await connection.invoke('LeaveSession');
+                sessionId = null;
+
+                addLog('Session completed!', 'advice');
+            } catch (err) {
+                console.error('Error stopping session:', err);
+            }
+        }
+
+        // ============================================================
+        // SIGNALR EVENT HANDLERS
+        // ============================================================
+        function handleGameState(state) {
+            // Track previous stats and state for event detection
+            const prevStats = gameState?.stats || {};
+            const prevState = gameState;
+
+            gameState = state;
+            drawGame(state);
+            updateHeroStats(state);
+            updateGameTime(state.gameTime);
+
+            // Log events
+            if (state.stats) {
+                if (state.stats.lastHits > 0) {
+                    addLog(`✅ Last-hit! (+${state.stats.lastHits})`, 'dodge');
+                }
+                if (state.stats.skillshotsHit > 0) {
+                    addLog(`💥 Hit by skillshot! (-${state.stats.damageTaken} HP)`, 'hit');
+                }
+                if (state.stats.skillshotsDodged > 0) {
+                    addLog(`🏃 Dodged skillshot!`, 'dodge');
+                }
+                // Detect death
+                if (state.stats.deaths > (prevStats.deaths || 0)) {
+                    addLog(`💀 You died! Deaths: ${state.stats.deaths}`, 'hit');
+                }
+                // Detect enemy kills
+                if (state.stats.enemiesKilled > (prevStats.enemiesKilled || 0)) {
+                    addLog(`⚔️ Enemy killed! Total: ${state.stats.enemiesKilled}`, 'advice');
+                }
+            }
+
+            // Detect new enemies spawned
+            const prevEnemyCount = prevState?.enemies?.length || 0;
+            const currEnemyCount = state.enemies?.length || 0;
+            if (currEnemyCount > prevEnemyCount) {
+                const newEnemy = state.enemies[state.enemies.length - 1];
+                const type = newEnemy?.type || 'Unknown';
+                addLog(`⚠️ ${type} enemy spawned!`, 'hit');
+            }
+        }
+
+        function handleCoachAdvice(advice) {
+            const box = document.getElementById('adviceBox');
+            const text = document.getElementById('adviceText');
+            const reason = document.getElementById('adviceReason');
+
+            text.textContent = advice.advice;
+            reason.textContent = advice.reason;
+
+            box.className = 'advice-box' + (advice.priority === 'Urgent' ? ' urgent' : '');
+
+            addLog(`Coach: "${advice.advice}"`, 'advice');
+        }
+
+        function handleMetricsUpdate(metrics) {
+            document.getElementById('dodgePercent').textContent = metrics.dodgePercentage.toFixed(1) + '%';
+            document.getElementById('lastHitPercent').textContent = metrics.lastHitPercentage.toFixed(1) + '%';
+            document.getElementById('overallScore').textContent = metrics.overallScore.toFixed(1);
+            document.getElementById('positionScore').textContent = metrics.positioningScore.toFixed(1);
+
+            // Color coding
+            updateMetricColor('dodgePercent', metrics.dodgePercentage);
+            updateMetricColor('lastHitPercent', metrics.lastHitPercentage);
+        }
+
+        function handleDrillChanged(data) {
+            document.getElementById('drillName').textContent = formatDrillName(data.newDrill);
+            addLog(`Drill changed to: ${data.newDrill}`, 'drill');
+            addLog(`Reason: ${data.reason}`, 'drill');
+        }
+
+        function handleDifficultyChanged(data) {
+            const badge = document.getElementById('difficultyBadge');
+            badge.textContent = data.newLevel;
+            badge.className = 'difficulty-badge ' + data.newLevel.toLowerCase();
+
+            const direction = data.direction > 0 ? '⬆️ UP' : '⬇️ DOWN';
+            addLog(`Difficulty ${direction}: ${data.newLevel}`, 'difficulty');
+        }
+
+        function handleJoinedSession(data) {
+            document.getElementById('drillName').textContent = formatDrillName(data.currentDrill);
+            const badge = document.getElementById('difficultyBadge');
+            badge.textContent = data.difficultyLevel;
+            badge.className = 'difficulty-badge ' + data.difficultyLevel.toLowerCase();
+        }
+
+        function handleError(message) {
+            addLog('Error: ' + message, 'hit');
+        }
+
+        // ============================================================
+        // DRAWING
+        // ============================================================
+        function drawEmptyGrid() {
+            ctx.fillStyle = '#0a0a1a';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            ctx.strokeStyle = '#1a3a5a';
+            ctx.lineWidth = 1;
+
+            for (let x = 0; x <= GRID_WIDTH; x++) {
+                ctx.beginPath();
+                ctx.moveTo(x * cellWidth, 0);
+                ctx.lineTo(x * cellWidth, canvas.height);
+                ctx.stroke();
+            }
+
+            for (let y = 0; y <= GRID_HEIGHT; y++) {
+                ctx.beginPath();
+                ctx.moveTo(0, y * cellHeight);
+                ctx.lineTo(canvas.width, y * cellHeight);
+                ctx.stroke();
+            }
+
+            // Safe zone indicator
+            ctx.fillStyle = 'rgba(0, 255, 136, 0.1)';
+            ctx.fillRect(0, 0, cellWidth * 2, canvas.height);
+
+            // Danger zone indicator
+            ctx.fillStyle = 'rgba(255, 68, 68, 0.1)';
+            ctx.fillRect(cellWidth * 8, 0, cellWidth * 2, canvas.height);
+        }
+
+        function drawGame(state) {
+            drawEmptyGrid();
+
+            // Draw minions
+            if (state.minions) {
+                state.minions.forEach(minion => {
+                    drawMinion(minion);
+                });
+            }
+
+            // Draw enemy projectiles (red)
+            if (state.projectiles) {
+                state.projectiles.forEach(proj => {
+                    drawProjectile(proj);
+                });
+            }
+
+            // Draw hero projectiles (green/cyan)
+            if (state.heroProjectiles) {
+                state.heroProjectiles.forEach(proj => {
+                    drawHeroProjectile(proj);
+                });
+            }
+
+            // Draw enemies
+            if (state.enemies) {
+                state.enemies.forEach(enemy => {
+                    drawEnemy(enemy);
+                });
+            }
+
+            // Draw enemy projectiles (from ranged enemies)
+            if (state.enemyProjectiles) {
+                state.enemyProjectiles.forEach(proj => {
+                    drawEnemyProjectile(proj);
+                });
+            }
+
+            // Draw hero
+            if (state.hero) {
+                drawHero(state.hero);
+            }
+        }
+
+        function drawHero(hero) {
+            const x = hero.x * cellWidth + cellWidth / 2;
+            const y = hero.y * cellHeight + cellHeight / 2;
+            const radius = Math.min(cellWidth, cellHeight) * 0.35;
+
+            // Glow effect
+            ctx.shadowColor = '#00d9ff';
+            ctx.shadowBlur = 15;
+
+            // Body
+            ctx.fillStyle = '#00d9ff';
+            ctx.beginPath();
+            ctx.arc(x, y, radius, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.shadowBlur = 0;
+
+            // Health bar
+            const barWidth = cellWidth * 0.8;
+            const barHeight = 6;
+            const barX = hero.x * cellWidth + (cellWidth - barWidth) / 2;
+            const barY = hero.y * cellHeight + 5;
+
+            ctx.fillStyle = '#333';
+            ctx.fillRect(barX, barY, barWidth, barHeight);
+
+            const healthPercent = hero.healthPercentage / 100;
+            ctx.fillStyle = healthPercent > 0.5 ? '#00ff88' : healthPercent > 0.25 ? '#ffaa00' : '#ff4444';
+            ctx.fillRect(barX, barY, barWidth * healthPercent, barHeight);
+        }
+
+        function drawMinion(minion) {
+            const x = minion.x * cellWidth + cellWidth / 2;
+            const y = minion.y * cellHeight + cellHeight / 2;
+            const radius = Math.min(cellWidth, cellHeight) * 0.25;
+
+            // Last-hittable glow
+            if (minion.isLastHittable) {
+                ctx.shadowColor = '#ffff00';
+                ctx.shadowBlur = 20;
+            }
+
+            ctx.fillStyle = minion.isLastHittable ? '#ffff00' : '#ff6600';
+            ctx.beginPath();
+            ctx.arc(x, y, radius, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.shadowBlur = 0;
+
+            // Health indicator
+            const barWidth = cellWidth * 0.6;
+            const barHeight = 4;
+            const barX = minion.x * cellWidth + (cellWidth - barWidth) / 2;
+            const barY = minion.y * cellHeight + 5;
+
+            ctx.fillStyle = '#333';
+            ctx.fillRect(barX, barY, barWidth, barHeight);
+            ctx.fillStyle = '#ff6600';
+            ctx.fillRect(barX, barY, barWidth * (minion.healthPercentage / 100), barHeight);
+        }
+
+        function drawEnemy(enemy) {
+            const x = enemy.x * cellWidth + cellWidth / 2;
+            const y = enemy.y * cellHeight + cellHeight / 2;
+            const radius = Math.min(cellWidth, cellHeight) * 0.3;
+
+            // Different colors for ranged vs melee
+            const isRanged = enemy.type === 'Ranged';
+            const color = isRanged ? '#9933ff' : '#ff3366';
+            const glowColor = isRanged ? '#9933ff' : '#ff3366';
+
+            // Attack ready indicator
+            if (enemy.canAttack) {
+                ctx.shadowColor = '#ffffff';
+                ctx.shadowBlur = 25;
+            } else {
+                ctx.shadowColor = glowColor;
+                ctx.shadowBlur = 10;
+            }
+
+            // Body - different shapes for different types
+            ctx.fillStyle = color;
+            if (isRanged) {
+                // Diamond shape for ranged
+                ctx.beginPath();
+                ctx.moveTo(x, y - radius);
+                ctx.lineTo(x + radius, y);
+                ctx.lineTo(x, y + radius);
+                ctx.lineTo(x - radius, y);
+                ctx.closePath();
+                ctx.fill();
+            } else {
+                // Square shape for melee
+                ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+            }
+
+            ctx.shadowBlur = 0;
+
+            // Health bar
+            const barWidth = cellWidth * 0.7;
+            const barHeight = 5;
+            const barX = enemy.x * cellWidth + (cellWidth - barWidth) / 2;
+            const barY = enemy.y * cellHeight + 3;
+
+            ctx.fillStyle = '#333';
+            ctx.fillRect(barX, barY, barWidth, barHeight);
+            ctx.fillStyle = color;
+            ctx.fillRect(barX, barY, barWidth * (enemy.healthPercentage / 100), barHeight);
+
+            // Type label
+            ctx.fillStyle = '#ffffff';
+            ctx.font = '10px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText(isRanged ? 'R' : 'M', x, y + 4);
+        }
+
+        function drawEnemyProjectile(proj) {
+            const x = proj.x * cellWidth + cellWidth / 2;
+            const y = proj.y * cellHeight + cellHeight / 2;
+            const radius = Math.min(cellWidth, cellHeight) * 0.12;
+
+            ctx.save();
+
+            // Purple glow for enemy projectiles
+            ctx.shadowColor = '#9933ff';
+            ctx.shadowBlur = 12;
+
+            ctx.fillStyle = '#9933ff';
+            ctx.beginPath();
+            ctx.arc(x, y, radius, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Reset shadow before trail
+            ctx.shadowBlur = 0;
+            ctx.shadowColor = 'transparent';
+
+            // Trail to target
+            ctx.strokeStyle = '#9933ff';
+            ctx.globalAlpha = 0.3;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            const targetX = proj.targetX * cellWidth + cellWidth / 2;
+            const targetY = proj.targetY * cellHeight + cellHeight / 2;
+            ctx.lineTo(targetX, targetY);
+            ctx.stroke();
+
+            ctx.restore();
+        }
+
+        function drawProjectile(proj) {
+            const x = proj.x * cellWidth + cellWidth / 2;
+            const y = proj.y * cellHeight + cellHeight / 2;
+            const radius = (proj.width / 2) * cellWidth * 0.4;
+
+            ctx.save();
+
+            // Danger glow
+            ctx.shadowColor = '#ff0044';
+            ctx.shadowBlur = 15;
+
+            ctx.fillStyle = '#ff0044';
+            ctx.beginPath();
+            ctx.arc(x, y, radius, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Reset shadow before direction line
+            ctx.shadowBlur = 0;
+            ctx.shadowColor = 'transparent';
+
+            // Direction indicator
+            const angle = Math.atan2(proj.velocityY, proj.velocityX);
+            ctx.strokeStyle = '#ff4444';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x + Math.cos(angle) * radius * 2, y + Math.sin(angle) * radius * 2);
+            ctx.stroke();
+
+            ctx.restore();
+        }
+
+        function drawHeroProjectile(proj) {
+            const x = proj.x * cellWidth + cellWidth / 2;
+            const y = proj.y * cellHeight + cellHeight / 2;
+            const radius = Math.min(cellWidth, cellHeight) * 0.15;
+
+            // Different colors for normal attack vs ability
+            const color = proj.isAbilityShot ? '#00ff88' : '#00d9ff';
+            const glowColor = proj.isAbilityShot ? '#00ff88' : '#00d9ff';
+
+            // Save canvas state
+            ctx.save();
+
+            // Glow effect
+            ctx.shadowColor = glowColor;
+            ctx.shadowBlur = proj.isAbilityShot ? 20 : 10;
+
+            // Projectile body
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.arc(x, y, radius, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Reset shadow before drawing trail
+            ctx.shadowBlur = 0;
+            ctx.shadowColor = 'transparent';
+
+            // Trail effect - line from projectile to target
+            ctx.strokeStyle = color;
+            ctx.globalAlpha = 0.3;
+            ctx.lineWidth = proj.isAbilityShot ? 3 : 2;
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            const targetX = proj.targetX * cellWidth + cellWidth / 2;
+            const targetY = proj.targetY * cellHeight + cellHeight / 2;
+            ctx.lineTo(targetX, targetY);
+            ctx.stroke();
+
+            // Restore canvas state
+            ctx.restore();
+        }
+
+        // ============================================================
+        // HELPERS
+        // ============================================================
+        function updateHeroStats(state) {
+            if (state.hero) {
+                document.getElementById('heroHealth').textContent = state.hero.healthPercentage.toFixed(0) + '%';
+                document.getElementById('heroPosition').textContent = `(${state.hero.x}, ${state.hero.y})`;
+
+                // Update ability status
+                const ability1El = document.getElementById('ability1Status');
+                if (state.hero.ability1Ready) {
+                    ability1El.textContent = 'Ready';
+                    ability1El.style.color = '#00ff88';
+                } else {
+                    ability1El.textContent = state.hero.ability1Cooldown.toFixed(1) + 's';
+                    ability1El.style.color = '#ff6600';
+                }
+
+                const ability2El = document.getElementById('ability2Status');
+                if (state.hero.ability2Ready) {
+                    ability2El.textContent = 'Ready';
+                    ability2El.style.color = '#00ff88';
+                } else {
+                    ability2El.textContent = state.hero.ability2Cooldown.toFixed(1) + 's';
+                    ability2El.style.color = '#ff6600';
+                }
+
+                const dashEl = document.getElementById('dashStatus');
+                if (state.hero.doubleDashActive) {
+                    dashEl.textContent = 'ACTIVE!';
+                    dashEl.style.color = '#00d9ff';
+                } else {
+                    dashEl.textContent = '-';
+                    dashEl.style.color = '#888';
+                }
+            }
+            if (state.stats) {
+                document.getElementById('deaths').textContent = state.stats.deaths || 0;
+                document.getElementById('enemiesKilled').textContent = state.stats.enemiesKilled || 0;
+
+                // Calculate and display live percentages
+                const lastHitPct = state.stats.totalMinionDeaths > 0
+                    ? Math.min(100, (state.stats.totalLastHits * 100 / state.stats.totalMinionDeaths)).toFixed(1)
+                    : '0.0';
+                const dodgePct = state.stats.totalSkillshotsFired > 0
+                    ? Math.min(100, (state.stats.totalSkillshotsDodged * 100 / state.stats.totalSkillshotsFired)).toFixed(1)
+                    : '0.0';
+
+                document.getElementById('lastHitPercent').textContent = lastHitPct + '%';
+                document.getElementById('dodgePercent').textContent = dodgePct + '%';
+
+                updateMetricColor('lastHitPercent', parseFloat(lastHitPct));
+                updateMetricColor('dodgePercent', parseFloat(dodgePct));
+            }
+        }
+
+        function updateGameTime(seconds) {
+            const mins = Math.floor(seconds / 60);
+            const secs = Math.floor(seconds % 60);
+            document.getElementById('gameTime').textContent =
+                `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+        }
+
+        function updateMetricColor(id, value) {
+            const el = document.getElementById(id);
+            el.className = 'metric-value';
+            if (value < 40) el.classList.add('danger');
+            else if (value < 60) el.classList.add('warning');
+        }
+
+        function formatDrillName(drill) {
+            const names = {
+                'None': 'No Drill',
+                'LastHit': '🎯 Last-Hit Practice',
+                'DodgeSkillshot': '⚡ Dodge Skillshots',
+                'Positioning': '📍 Positioning',
+                'LastHitUnderPressure': '🔥 Last-Hit Under Pressure',
+                'CooldownManagement': '⏱️ Cooldown Management',
+                'Combined': '🌟 Combined Training'
+            };
+            return names[drill] || drill;
+        }
+
+        function addLog(message, type = '') {
+            const logBox = document.getElementById('logBox');
+            const entry = document.createElement('div');
+            entry.className = 'log-entry ' + type;
+
+            const time = new Date().toLocaleTimeString();
+            entry.textContent = `[${time}] ${message}`;
+
+            logBox.insertBefore(entry, logBox.firstChild);
+
+            // Keep only last 50 entries
+            while (logBox.children.length > 50) {
+                logBox.removeChild(logBox.lastChild);
+            }
+        }
+
+        // ============================================================
+        // METRICS CHART
+        // ============================================================
+        function drawMetricsChart() {
+            if (!metricsChartCtx) return;
+
+            const canvas = document.getElementById('metricsChart');
+            const ctx = metricsChartCtx;
+            const w = canvas.width;
+            const h = canvas.height;
+
+            // Clear
+            ctx.fillStyle = '#0a0a1a';
+            ctx.fillRect(0, 0, w, h);
+
+            // Draw grid
+            ctx.strokeStyle = '#1a3a5a';
+            ctx.lineWidth = 0.5;
+            for (let i = 0; i <= 4; i++) {
+                const y = (h / 4) * i;
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(w, y);
+                ctx.stroke();
+            }
+
+            // Draw 50% line
+            ctx.strokeStyle = '#444';
+            ctx.setLineDash([5, 5]);
+            ctx.beginPath();
+            ctx.moveTo(0, h / 2);
+            ctx.lineTo(w, h / 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            if (metricsHistory.length < 2) {
+                ctx.fillStyle = '#666';
+                ctx.font = '12px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText('Collecting data...', w / 2, h / 2);
+                return;
+            }
+
+            const pointWidth = w / (MAX_HISTORY_POINTS - 1);
+
+            // Draw Last-Hit line (green)
+            ctx.strokeStyle = '#00ff88';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            metricsHistory.forEach((m, i) => {
+                const x = i * pointWidth;
+                const y = h - (m.lastHit / 100) * h;
+                if (i === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+
+            // Draw Dodge line (cyan)
+            ctx.strokeStyle = '#00d9ff';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            metricsHistory.forEach((m, i) => {
+                const x = i * pointWidth;
+                const y = h - (m.dodge / 100) * h;
+                if (i === 0) ctx.moveTo(x, y);
+                else ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+
+            // Legend
+            ctx.font = '10px Arial';
+            ctx.fillStyle = '#00ff88';
+            ctx.fillText('● Last-Hit', 10, 12);
+            ctx.fillStyle = '#00d9ff';
+            ctx.fillText('● Dodge', 70, 12);
+
+            // Current values
+            if (metricsHistory.length > 0) {
+                const latest = metricsHistory[metricsHistory.length - 1];
+                ctx.fillStyle = '#fff';
+                ctx.textAlign = 'right';
+                ctx.fillText(`${latest.lastHit.toFixed(0)}%`, w - 5, 12);
+                ctx.fillText(`${latest.dodge.toFixed(0)}%`, w - 5, 24);
+            }
+        }
+
+        function updateMetricsHistory(lastHit, dodge) {
+            metricsHistory.push({ lastHit, dodge, time: Date.now() });
+            if (metricsHistory.length > MAX_HISTORY_POINTS) {
+                metricsHistory.shift();
+            }
+            drawMetricsChart();
+        }
+
+        // ============================================================
+        // DECISION LOG
+        // ============================================================
+        function handleDecisionLog(data) {
+            const logDiv = document.getElementById('decisionLog');
+
+            // Create formatted decision log entry
+            const entry = document.createElement('div');
+            entry.style.marginBottom = '8px';
+            entry.style.borderBottom = '1px solid #333';
+            entry.style.paddingBottom = '8px';
+
+            const timeStr = new Date().toLocaleTimeString();
+            const gameTimeStr = data.gameTime.toFixed(1);
+
+            let html = `<div style="color: #888; margin-bottom: 4px;">[${timeStr}] Game: ${gameTimeStr}s</div>`;
+
+            // SENSE
+            html += `<div style="color: #00ff88;">📡 SENSE:</div>`;
+            html += `<div style="margin-left: 10px; color: #aaa;">`;
+            html += `LH: ${data.sense.lastHitPct.toFixed(0)}% | `;
+            html += `Dodge: ${data.sense.dodgePct.toFixed(0)}% | `;
+            html += `HP: ${data.sense.healthPct.toFixed(0)}%`;
+            html += `</div>`;
+
+            // THINK
+            if (data.think.drillChanged || data.think.difficultyChanged || data.think.consecutiveGood > 0) {
+                html += `<div style="color: #ffaa00;">🧠 THINK:</div>`;
+                html += `<div style="margin-left: 10px; color: #aaa;">`;
+                if (data.think.drillChanged) {
+                    html += `<div>Drill: ${data.think.drillDecision}</div>`;
+                }
+                if (data.think.difficultyChanged) {
+                    html += `<div>Difficulty: ${data.think.difficultyDecision}</div>`;
+                }
+                if (data.think.consecutiveGood > 0) {
+                    html += `<div>Good streak: ${data.think.consecutiveGood}/2 🔥</div>`;
+                }
+                html += `</div>`;
+            }
+
+            // ACT
+            if (data.act.adviceGiven) {
+                html += `<div style="color: #00d9ff;">⚡ ACT:</div>`;
+                html += `<div style="margin-left: 10px; color: #aaa;">`;
+                html += `"${data.act.advice}"`;
+                html += `</div>`;
+            }
+
+            // LEARN
+            if (data.learn.detectedImprovement || Math.abs(data.learn.scoreChange) > 1) {
+                html += `<div style="color: #ff66ff;">📚 LEARN:</div>`;
+                html += `<div style="margin-left: 10px; color: #aaa;">`;
+                const changeSymbol = data.learn.scoreChange >= 0 ? '↑' : '↓';
+                const changeColor = data.learn.scoreChange >= 0 ? '#00ff88' : '#ff4444';
+                html += `Score: ${data.learn.currentScore.toFixed(1)} `;
+                html += `<span style="color: ${changeColor}">${changeSymbol}${Math.abs(data.learn.scoreChange).toFixed(1)}</span>`;
+                if (data.learn.detectedImprovement) {
+                    html += ` ✅ Improved!`;
+                }
+                html += `</div>`;
+            }
+
+            entry.innerHTML = html;
+            logDiv.insertBefore(entry, logDiv.firstChild);
+
+            // Keep only last N entries
+            while (logDiv.children.length > MAX_DECISION_LOG_ENTRIES) {
+                logDiv.removeChild(logDiv.lastChild);
+            }
+
+            // Update streak badge
+            const streakBadge = document.getElementById('streakBadge');
+            if (data.think.consecutiveGood > 0) {
+                streakBadge.textContent = `🔥 ${data.think.consecutiveGood}`;
+                streakBadge.style.display = 'inline-block';
+                streakBadge.style.background = '#ff6600';
+                streakBadge.style.color = '#fff';
+                streakBadge.style.padding = '2px 8px';
+                streakBadge.style.borderRadius = '4px';
+                streakBadge.style.marginLeft = '10px';
+            } else {
+                streakBadge.style.display = 'none';
+            }
+
+            // Update metrics history for chart
+            updateMetricsHistory(data.sense.lastHitPct, data.sense.dodgePct);
+        }
+    </script>
+</body>
+</html>
