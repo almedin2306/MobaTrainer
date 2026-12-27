@@ -59,8 +59,13 @@ public class SessionCoordinator
 
     public async Task<LiveSession> CreateAsync(string playerId, bool playedByBot, CancellationToken ct, Random? random = null)
     {
+        // Go on where the player stopped. If that is too hard today, the coach soon lowers it.
+        // The bot always starts at the bottom, so that watching it shows the coach raising the level
+        var previous = playedByBot ? null : (await _store.GetRecentAsync(playerId, 1, ct)).FirstOrDefault();
+
         var session = new TrainingSession
         {
+            DifficultyLevel = previous?.DifficultyLevel ?? DifficultyLevel.Beginner,
             PlayerId = playedByBot ? BotPlayerId : playerId,
             CurrentDrill = DrillType.Combined // Shows every skill at once, so the coach learns what is weak
         };

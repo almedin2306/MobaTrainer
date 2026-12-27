@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using AiAgents.MobaCoach.Application.Learning;
 using AiAgents.MobaCoach.Application.Sessions;
 using AiAgents.MobaCoach.Domain.Entities;
+using AiAgents.MobaCoach.Domain.Enums;
 using AiAgents.MobaCoach.Infrastructure;
 using Xunit;
 
@@ -155,6 +156,27 @@ public class RequestTests : WebTestBase
 
         Assert.Empty((await Get("/api/player/progress?playerId=anna")).GetProperty("learned").EnumerateArray());
         Assert.Equal(0.5, learner.GetEffectiveness("LastHitNow"));
+    }
+
+    [Fact]
+    public async Task Player_goes_on_at_the_level_of_the_last_session()
+    {
+        async Task<string?> StartLevel(string player, bool watchAi = false) =>
+            (await Get($"/api/session/{await Create(player, watchAi)}")).GetProperty("difficultyLevel").GetString();
+
+        foreach (var watchAi in new[] { false, true })
+        {
+            var id = await Create("anna", watchAi);
+            await Post($"/api/session/{id}/start");
+            Live(id).Session.DifficultyLevel = DifficultyLevel.Expert;
+            await Post($"/api/session/{id}/stop");
+        }
+
+        var next = await Create("anna");
+        Assert.Equal(DifficultyLevel.Expert, Live(next).Session.DifficultyLevel);
+        Assert.Equal(55, Live(next).State.Hero.AttackDamage); // The game itself is at that level too
+        Assert.Equal("Beginner", await StartLevel("ben"));
+        Assert.Equal("Beginner", await StartLevel("anna", watchAi: true));
     }
 
     [Fact]

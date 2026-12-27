@@ -33,11 +33,17 @@ The SQLite database `mobacoach.db` is created or upgraded automatically at start
 The game advances every 100 ms (`GameEngine`), the coach thinks every 500 ms (`CoachAgentRunner`):
 
 1. **Sense**: metrics over the last 10 minions and 10 skillshots, plus the results of earlier advice.
-2. **Think**: every 15 s, reconsider the drill and difficulty. A drill lasts at least
-   60 s (except the opening one, which only shows what you need). Rules propose advice that fits the
+2. **Think**: every 15 s, reconsider the drill and difficulty (details below). Rules propose advice that fits the
    situation; the one with the highest utility (priority + learned effectiveness) wins.
 3. **Act**: show the advice, change the drill or the difficulty.
 4. **Learn**: 5 s after each piece of advice, check whether it helped, and remember that per player.
+
+Drills and levels change calmly:
+
+- A drill lasts at least 60 s, except the opening one, which only shows what you need.
+- You start at the level where your last finished session ended ("Watch AI" always starts at Beginner).
+- The level drops after two bad evaluations in a row.
+- It rises after two good ones, or four to six if that level was too hard earlier in the session.
 
 ## What is learned
 

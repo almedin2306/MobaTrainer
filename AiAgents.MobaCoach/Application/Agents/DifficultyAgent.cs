@@ -11,11 +11,13 @@ namespace AiAgents.MobaCoach.Application.Agents;
 public class DifficultyAgent : IDifficultyAgent
 {
     public DifficultyAdjustment EvaluateDifficulty(
-        GameMetrics metrics, DifficultyLevel currentLevel, double targetRate, int previousStreak, double gameTime)
+        GameMetrics metrics, DifficultyLevel currentLevel, double targetRate, DifficultyHistory history, double gameTime)
     {
         var isGood = CoachingRules.IsGoodPerformance(metrics, targetRate);
-        var streak = isGood ? previousStreak + 1 : 0;
-        var direction = CoachingRules.ShouldAdjustDifficulty(metrics, currentLevel, targetRate, streak, gameTime);
+        var streak = isGood ? history.GoodStreak + 1 : 0;
+        var badStreak = !isGood && CoachingRules.IsStruggling(metrics, targetRate) ? history.BadStreak + 1 : 0;
+        var direction = CoachingRules.ShouldAdjustDifficulty(
+            metrics, currentLevel, history with { GoodStreak = streak, BadStreak = badStreak }, gameTime);
         var newLevel = CoachingRules.AdjustDifficulty(currentLevel, direction);
 
         return new DifficultyAdjustment
@@ -24,12 +26,14 @@ public class DifficultyAgent : IDifficultyAgent
             Direction = direction,
             IsGoodPerformance = isGood,
             GoodStreak = direction == 0 ? streak : 0,
-            Reason = Explain(metrics, currentLevel, newLevel, direction, targetRate, streak)
+            BadStreak = direction == 0 ? badStreak : 0,
+            Reason = Explain(metrics, currentLevel, newLevel, direction, targetRate, streak, history.RequiredStreak)
         };
     }
 
     private static string Explain(
-        GameMetrics m, DifficultyLevel current, DifficultyLevel next, int direction, double target, int streak)
+        GameMetrics m, DifficultyLevel current, DifficultyLevel next, int direction, double target, int streak,
+        int requiredStreak)
     {
         var rates = $"LH: {Rate(m.RecentLastHitPercentage, m.RecentMinions)}, " +
                     $"Dodge: {Rate(m.RecentDodgePercentage, m.RecentSkillshots)}";
@@ -46,7 +50,7 @@ public class DifficultyAgent : IDifficultyAgent
         if (!CoachingRules.HasEnoughData(m)) return $"Staying on {current}: still collecting data. {rates}";
 
         return streak > 0
-            ? $"Staying on {current}. Good streak {streak}/{CoachingRules.ConsecutiveGoodEvaluationsForIncrease}. {rates}"
+            ? $"Staying on {current}. Good streak {streak}/{requiredStreak}. {rates}"
             : $"Staying on {current} (target {target:P0}). {rates}";
     }
 

@@ -44,6 +44,10 @@ public class CoachAgentRunner : SoftwareAgent<CoachPercept, CoachDecision, Coach
     private readonly AdviceOutcomeTracker _outcomes = new();
     private readonly Stopwatch _stopwatch = new();
 
+    // How often each level turned out to be too hard in this session
+    private readonly Dictionary<DifficultyLevel, int> _timesTooHard = new();
+
+    private int _badStreak;
     private double _lastEvaluationTime;
 
     // The opening drill only shows what the player needs, so it may end as soon as that is known
@@ -102,9 +106,13 @@ public class CoachAgentRunner : SoftwareAgent<CoachPercept, CoachDecision, Coach
                 percept.Metrics, _session.CurrentDrill, _session.IterationsWithoutImprovement,
                 _state.GameTime - _drillStartedAt);
 
+            var nextLevel = CoachingRules.AdjustDifficulty(_session.DifficultyLevel, +1);
+
             difficulty = _difficulty.EvaluateDifficulty(
                 percept.Metrics, _session.DifficultyLevel, _state.DifficultySettings.TargetSuccessRate,
-                _session.ConsecutiveGoodEvaluations, _state.GameTime);
+                new DifficultyHistory(_session.ConsecutiveGoodEvaluations, _badStreak,
+                    CoachingRules.RequiredStreak(_timesTooHard.GetValueOrDefault(nextLevel))),
+                _state.GameTime);
         }
 
         var advice = _coaching.ProvideAdvice(percept.Metrics, _state, _learner);
@@ -127,9 +135,16 @@ public class CoachAgentRunner : SoftwareAgent<CoachPercept, CoachDecision, Coach
         if (decision.Difficulty is { } difficulty)
         {
             _session.ConsecutiveGoodEvaluations = difficulty.GoodStreak;
+            _badStreak = difficulty.BadStreak;
 
             if (difficulty.WasAdjusted)
             {
+                if (difficulty.Direction < 0)
+                {
+                    var tooHard = _session.DifficultyLevel;
+                    _timesTooHard[tooHard] = _timesTooHard.GetValueOrDefault(tooHard) + 1;
+                }
+
                 _session.DifficultyLevel = difficulty.NewLevel;
                 _state.ApplyDifficulty(difficulty.NewLevel);
                 _session.DifficultyAdjustments++;

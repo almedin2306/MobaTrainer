@@ -78,21 +78,46 @@ public class CoachTests
     public void Difficulty_rises_after_exactly_two_good_evaluations()
     {
         var agent = new DifficultyAgent();
-        var first = agent.EvaluateDifficulty(Metrics(80, 80), DifficultyLevel.Beginner, 0.75, 0, 30);
-        var second = agent.EvaluateDifficulty(Metrics(80, 80), DifficultyLevel.Beginner, 0.75, first.GoodStreak, 45);
+        var first = agent.EvaluateDifficulty(Metrics(80, 80), DifficultyLevel.Beginner, 0.75, new(0, 0, 2), 30);
+        var second = agent.EvaluateDifficulty(Metrics(80, 80), DifficultyLevel.Beginner, 0.75, new(first.GoodStreak, 0, 2), 45);
         Assert.Equal((0, 1), (first.Direction, first.GoodStreak));
         Assert.Equal((1, 0), (second.Direction, second.GoodStreak));
+    }
+
+    [Theory]
+    [InlineData(0, 2)]
+    [InlineData(1, 4)]
+    [InlineData(2, 6)]
+    [InlineData(9, 6)] // Never impossible
+    public void Level_that_was_too_hard_needs_more_proof(int timesTooHard, int expected)
+    {
+        var required = CoachingRules.RequiredStreak(timesTooHard);
+        int Direction(int previousStreak) => new DifficultyAgent().EvaluateDifficulty(
+            Metrics(80, 80), DifficultyLevel.Beginner, 0.75, new(previousStreak, 0, required), 300).Direction;
+
+        Assert.Equal(expected, required);
+        Assert.Equal((0, 1), (Direction(expected - 2), Direction(expected - 1)));
+    }
+
+    [Fact]
+    public void Level_drops_after_two_bad_evaluations_not_after_one()
+    {
+        var agent = new DifficultyAgent();
+        var first = agent.EvaluateDifficulty(Metrics(30, 30), DifficultyLevel.Advanced, 0.65, new(1, 0, 2), 60);
+        var second = agent.EvaluateDifficulty(Metrics(30, 30), DifficultyLevel.Advanced, 0.65, new(0, first.BadStreak, 2), 75);
+        Assert.Equal((0, 1), (first.Direction, first.BadStreak));
+        Assert.Equal((-1, 0), (second.Direction, second.BadStreak));
     }
 
     [Fact]
     public void A_good_skill_does_not_hide_a_bad_one() =>
         Assert.Equal(-1, new DifficultyAgent()
-            .EvaluateDifficulty(Metrics(100, 30), DifficultyLevel.Advanced, 0.65, 1, 60).Direction);
+            .EvaluateDifficulty(Metrics(100, 30), DifficultyLevel.Advanced, 0.65, new(1, 1, 2), 60).Direction);
 
     [Fact]
     public void No_decision_without_data() =>
         Assert.Equal(0, new DifficultyAgent()
-            .EvaluateDifficulty(Metrics(0, 0, samples: 4), DifficultyLevel.Advanced, 0.65, 0, 60).Direction);
+            .EvaluateDifficulty(Metrics(0, 0, samples: 4), DifficultyLevel.Advanced, 0.65, new(0, 1, 2), 60).Direction);
 
     [Fact]
     public void Fleeing_from_a_melee_enemy_does_not_lead_into_a_skillshot()
@@ -278,6 +303,24 @@ public class CoachTests
             Assert.True(drills[1].Start < 60, "The first real drill must not be delayed");
             for (var i = 2; i < drills.Count; i++)
                 Assert.True(drills[i].Start - drills[i - 1].Start >= 59.9, $"{drills[i - 1]} -> {drills[i]}");
+        }
+    }
+
+    [Fact]
+    public async Task Level_does_not_bounce_up_and_down()
+    {
+        // Before easing off needed two bad evaluations and returning more proof: 15.9, 9.2 and 4.0
+        foreach (var (skill, limit) in new[] { (0.3, 11.0), (0.5, 7.0), (1.0, 4.0) })
+        {
+            var sessions = new List<TrainingSession>();
+            for (var seed = 1; seed <= 10; seed++) sessions.Add((await Play(skill, seed, minutes: 10)).Session);
+
+            var changes = sessions.Average(s => s.DifficultyAdjustments);
+            _output.WriteLine($"bounce {skill}: {changes:F1} level changes on average, max {sessions.Max(s => s.DifficultyAdjustments)}, " +
+                              $"final {string.Join(" ", sessions.Select(s => (int)s.DifficultyLevel))}, " +
+                              $"dodge {sessions.Average(s => s.DodgePercentage):F0}%");
+            Assert.True(changes <= limit, $"skill {skill}: {changes} level changes");
+            if (skill >= 1) Assert.All(sessions, s => Assert.Equal(DifficultyLevel.Master, s.DifficultyLevel));
         }
     }
 

@@ -865,7 +865,7 @@
 
                 await connection.invoke('JoinSession', sessionId);
                 loadProgress(playerId);
-                addLog(watchAi ? 'AI session created' : 'Session created', 'advice');
+                addLog(watchAi ? 'AI session created' : `Session created. You start at ${session.difficultyLevel}`, 'advice');
                 if (watchAi) await startSession();
             });
         }

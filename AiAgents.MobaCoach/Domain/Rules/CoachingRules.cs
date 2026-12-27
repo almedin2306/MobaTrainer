@@ -33,6 +33,14 @@ public record AdviceCandidate(
     string Key, string Text, string Reason, AdvicePriority Priority, AdviceTarget Target);
 
 /// <summary>
+/// How the last evaluations went
+/// </summary>
+/// <param name="GoodStreak">Good evaluations in a row</param>
+/// <param name="BadStreak">Evaluations in a row in which the player struggled</param>
+/// <param name="RequiredStreak">Good evaluations needed to enter the next level</param>
+public record DifficultyHistory(int GoodStreak, int BadStreak, int RequiredStreak);
+
+/// <summary>
 /// Which way to dodge ("up", "left", ...) and how many cells
 /// </summary>
 public record DodgeInstruction(string Direction, int Steps);
@@ -87,6 +95,18 @@ public static class CoachingRules
     public const double MinTimeBeforeDifficultyIncrease = 30.0;
     public const int ConsecutiveGoodEvaluationsForIncrease = 2;
 
+    /// <summary>
+    /// One bad evaluation can be bad luck; easing off takes two in a row
+    /// </summary>
+    public const int ConsecutiveBadEvaluationsForDecrease = 2;
+
+    /// <summary>
+    /// Good evaluations in a row needed to enter a level. A level that turned out to be too hard asks for
+    /// more proof the next time (30 s, then 60 s, then 90 s), so the difficulty settles instead of bouncing.
+    /// </summary>
+    public static int RequiredStreak(int timesTooHard) =>
+        ConsecutiveGoodEvaluationsForIncrease * (1 + Math.Clamp(timesTooHard, 0, 2));
+
     // ========== DRILL SELECTION ==========
 
     public static DrillType SelectDrill(
@@ -136,21 +156,16 @@ public static class CoachingRules
     /// <summary>
     /// Returns -1 (easier), 0 (keep) or +1 (harder)
     /// </summary>
-    /// <param name="goodStreak">Good evaluations in a row, including the current one</param>
+    /// <param name="history">Streaks including the current evaluation</param>
     public static int ShouldAdjustDifficulty(
-        GameMetrics metrics, DifficultyLevel currentLevel, double targetSuccessRate, int goodStreak, double gameTime)
+        GameMetrics metrics, DifficultyLevel currentLevel, DifficultyHistory history, double gameTime)
     {
         if (!HasEnoughData(metrics)) return 0;
 
-        // One bad skill is enough to ease off, otherwise a good skill would hide it in the average
-        var isStruggling = CalculateSuccessRate(metrics) < targetSuccessRate - 0.20
-                           || (metrics.RecentMinions >= MinSamples && metrics.RecentLastHitPercentage < 35)
-                           || (metrics.RecentSkillshots >= MinSamples && metrics.RecentDodgePercentage < 35);
-
-        if (isStruggling) return currentLevel > DifficultyLevel.Beginner ? -1 : 0;
+        if (history.BadStreak >= ConsecutiveBadEvaluationsForDecrease && currentLevel > DifficultyLevel.Beginner) return -1;
 
         // Requiring a streak keeps the difficulty from bouncing up and down
-        return goodStreak >= ConsecutiveGoodEvaluationsForIncrease
+        return history.GoodStreak >= history.RequiredStreak
                && gameTime >= MinTimeBeforeDifficultyIncrease
                && currentLevel < DifficultyLevel.Master
             ? 1
@@ -165,6 +180,15 @@ public static class CoachingRules
         && CalculateSuccessRate(metrics) >= targetSuccessRate
         && (metrics.RecentMinions < MinSamples || metrics.RecentLastHitPercentage >= 50)
         && (metrics.RecentSkillshots < MinSamples || metrics.RecentDodgePercentage >= 50);
+
+    /// <summary>
+    /// One bad skill is enough, otherwise a good skill would hide it in the average
+    /// </summary>
+    public static bool IsStruggling(GameMetrics metrics, double targetSuccessRate) =>
+        HasEnoughData(metrics)
+        && (CalculateSuccessRate(metrics) < targetSuccessRate - 0.20
+            || (metrics.RecentMinions >= MinSamples && metrics.RecentLastHitPercentage < 35)
+            || (metrics.RecentSkillshots >= MinSamples && metrics.RecentDodgePercentage < 35));
 
     public static bool HasEnoughData(GameMetrics metrics) =>
         metrics.RecentMinions >= MinSamples || metrics.RecentSkillshots >= MinSamples;

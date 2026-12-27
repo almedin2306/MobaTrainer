@@ -19,7 +19,7 @@ public interface IRecommendationAgent
 public interface IDifficultyAgent
 {
     DifficultyAdjustment EvaluateDifficulty(
-        GameMetrics metrics, DifficultyLevel currentLevel, double targetRate, int previousStreak, double gameTime);
+        GameMetrics metrics, DifficultyLevel currentLevel, double targetRate, DifficultyHistory history, double gameTime);
 }
 
 public interface ICoachingAgent
@@ -82,6 +82,7 @@ public record DifficultyAdjustment
     public bool WasAdjusted => Direction != 0;
     public bool IsGoodPerformance { get; init; }
     public int GoodStreak { get; init; }
+    public int BadStreak { get; init; }
 }
 
 public record CoachAdviceResult
