@@ -544,7 +544,7 @@
                     <h3>📖 Controls</h3>
                     <ul>
                         <li><kbd>Click</kbd> - Move hero to position</li>
-                        <li><kbd>W/A/S/D</kbd> or <kbd>Arrow Keys</kbd> - Move hero</li>
+                        <li><kbd>W/A/S/D</kbd> or <kbd>Arrow Keys</kbd> - Move hero (hold to keep walking)</li>
                         <li><kbd>Space</kbd> - Attack nearest target</li>
                         <li>A minion glows yellow when one hit will kill it. Killing it earns the last-hit</li>
                         <li>The red area around a skillshot is its hitbox. Step out of its path</li>
@@ -692,6 +692,33 @@
             connection.send(method, ...args).catch(err => console.error(err));
         }
 
+        // Direction keys that are down now, the newest last. The keyboard's own repeat is not used:
+        // it waits about half a second before the second step
+        const heldKeys = [];
+        const HOLD_DELAY = 200;    // A shorter press is exactly one step
+        const HOLD_INTERVAL = 100; // One game tick; the server limits the walking speed
+        let holdTimer = null;
+
+        function pressDirection(key) {
+            if (heldKeys.includes(key)) return; // Keyboard repeat
+            heldKeys.push(key);
+            send(...KEYS[key]);
+            clearTimeout(holdTimer);
+            holdTimer = setTimeout(walk, HOLD_DELAY);
+        }
+
+        function walk() {
+            if (heldKeys.length === 0) return;
+            send(...KEYS[heldKeys[heldKeys.length - 1]]);
+            holdTimer = setTimeout(walk, HOLD_INTERVAL);
+        }
+
+        function releaseKey(key) {
+            const index = heldKeys.indexOf(key);
+            if (index >= 0) heldKeys.splice(index, 1);
+            if (heldKeys.length === 0) clearTimeout(holdTimer);
+        }
+
         const KEYS = {
             w: ['KeyboardMove', 'up'], arrowup: ['KeyboardMove', 'up'],
             s: ['KeyboardMove', 'down'], arrowdown: ['KeyboardMove', 'down'],
@@ -702,13 +729,20 @@
 
         function initKeyboardControls() {
             document.addEventListener('keydown', (e) => {
-                const input = KEYS[e.key.toLowerCase()];
+                const key = e.key.toLowerCase();
+                const input = KEYS[key];
                 if (!input || status !== 'Active' || e.ctrlKey || e.metaKey || e.altKey
                     || e.target.tagName === 'INPUT') return;
 
                 e.preventDefault(); // Do not scroll the page or press the focused button
-                send(...input);
+                if (input[0] === 'KeyboardMove') pressDirection(key);
+                else send(...input);
             });
+
+            document.addEventListener('keyup', (e) => releaseKey(e.key.toLowerCase()));
+
+            // Another window gets the keyup, so without this the hero would walk on by itself
+            window.addEventListener('blur', () => [...heldKeys].forEach(releaseKey));
         }
 
         // ============================================================
