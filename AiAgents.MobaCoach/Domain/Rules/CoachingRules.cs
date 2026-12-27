@@ -65,6 +65,11 @@ public static class CoachingRules
     public const int MaxIterationsWithoutImprovement = 2;
 
     /// <summary>
+    /// Seconds to stay with a drill before choosing another, so there is time to improve
+    /// </summary>
+    public const double MinDrillDuration = 60.0;
+
+    /// <summary>
     /// Seconds between evaluations of drill and difficulty
     /// </summary>
     public const double MetricsEvaluationInterval = 15.0;
@@ -84,8 +89,11 @@ public static class CoachingRules
 
     // ========== DRILL SELECTION ==========
 
-    public static DrillType SelectDrill(GameMetrics metrics, DrillType currentDrill, int iterationsWithoutImprovement)
+    public static DrillType SelectDrill(
+        GameMetrics metrics, DrillType currentDrill, int iterationsWithoutImprovement, double timeInDrill)
     {
+        if (currentDrill != DrillType.None && !Cooldown.IsOver(timeInDrill, MinDrillDuration)) return currentDrill;
+
         if (iterationsWithoutImprovement >= MaxIterationsWithoutImprovement && currentDrill != DrillType.None)
         {
             return GetAlternativeDrill(currentDrill);

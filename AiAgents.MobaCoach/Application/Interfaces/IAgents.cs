@@ -13,7 +13,7 @@ public interface IAnalysisAgent
 
 public interface IRecommendationAgent
 {
-    DrillRecommendation RecommendDrill(GameMetrics metrics, DrillType currentDrill, int iterationsWithoutImprovement);
+    DrillRecommendation RecommendDrill(GameMetrics metrics, DrillType currentDrill, int iterationsWithoutImprovement, double timeInDrill);
 }
 
 public interface IDifficultyAgent

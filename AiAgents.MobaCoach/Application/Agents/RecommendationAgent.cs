@@ -10,9 +10,10 @@ namespace AiAgents.MobaCoach.Application.Agents;
 /// </summary>
 public class RecommendationAgent : IRecommendationAgent
 {
-    public DrillRecommendation RecommendDrill(GameMetrics metrics, DrillType currentDrill, int iterationsWithoutImprovement)
+    public DrillRecommendation RecommendDrill(
+        GameMetrics metrics, DrillType currentDrill, int iterationsWithoutImprovement, double timeInDrill)
     {
-        var recommended = CoachingRules.SelectDrill(metrics, currentDrill, iterationsWithoutImprovement);
+        var recommended = CoachingRules.SelectDrill(metrics, currentDrill, iterationsWithoutImprovement, timeInDrill);
 
         return new DrillRecommendation
         {

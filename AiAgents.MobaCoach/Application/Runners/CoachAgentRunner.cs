@@ -46,6 +46,9 @@ public class CoachAgentRunner : SoftwareAgent<CoachPercept, CoachDecision, Coach
 
     private double _lastEvaluationTime;
 
+    // The opening drill only shows what the player needs, so it may end as soon as that is known
+    private double _drillStartedAt = double.NegativeInfinity;
+
     public CoachAgentRunner(
         TrainingSession session,
         GameState state,
@@ -96,7 +99,8 @@ public class CoachAgentRunner : SoftwareAgent<CoachPercept, CoachDecision, Coach
         if (percept.IsEvaluation)
         {
             drill = _recommendation.RecommendDrill(
-                percept.Metrics, _session.CurrentDrill, _session.IterationsWithoutImprovement);
+                percept.Metrics, _session.CurrentDrill, _session.IterationsWithoutImprovement,
+                _state.GameTime - _drillStartedAt);
 
             difficulty = _difficulty.EvaluateDifficulty(
                 percept.Metrics, _session.DifficultyLevel, _state.DifficultySettings.TargetSuccessRate,
@@ -116,6 +120,7 @@ public class CoachAgentRunner : SoftwareAgent<CoachPercept, CoachDecision, Coach
         {
             _session.CurrentDrill = _state.CurrentDrill = drill.RecommendedDrill;
             _session.DrillChanges++;
+            _drillStartedAt = _state.GameTime;
             _session.IterationsWithoutImprovement = 0;
         }
 

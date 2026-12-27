@@ -66,7 +66,13 @@ public class CoachTests
     [InlineData(65, 60, DrillType.LastHitUnderPressure)]
     [InlineData(80, 80, DrillType.Combined)]
     public void Drill_targets_the_weakness(double lastHit, double dodge, DrillType expected) =>
-        Assert.Equal(expected, CoachingRules.SelectDrill(Metrics(lastHit, dodge), DrillType.Positioning, 0));
+        Assert.Equal(expected, CoachingRules.SelectDrill(Metrics(lastHit, dodge), DrillType.Positioning, 0, timeInDrill: 60));
+
+    [Theory]
+    [InlineData(45, DrillType.LastHit)]
+    [InlineData(60, DrillType.DodgeSkillshot)]
+    public void Drill_is_kept_for_a_minute(double timeInDrill, DrillType expected) =>
+        Assert.Equal(expected, CoachingRules.SelectDrill(Metrics(90, 30), DrillType.LastHit, 3, timeInDrill));
 
     [Fact]
     public void Difficulty_rises_after_exactly_two_good_evaluations()
@@ -215,7 +221,7 @@ public class CoachTests
 
     // ========== WHOLE AGENT, PLAYED BY BOTS ==========
 
-    private static async Task<(TrainingSession Session, AdviceLearner Learner, List<DrillType> Drills)> Play(
+    private static async Task<(TrainingSession Session, AdviceLearner Learner, List<(DrillType Drill, double Start)> Drills)> Play(
         double skill, int seed, double minutes)
     {
         var session = new TrainingSession { CurrentDrill = DrillType.Combined };
@@ -229,12 +235,12 @@ public class CoachTests
         var coach = new CoachAgentRunner(session, state, new AnalysisAgent(), new RecommendationAgent(),
             new DifficultyAgent(), new CoachingAgent(policy), learner);
 
-        var drills = new List<DrillType>();
+        var drills = new List<(DrillType Drill, double Start)>();
         for (var tick = 1; tick <= minutes * 600; tick++)
         {
             await game.StepAsync(default);
             if (tick % SessionCoordinator.CoachTickInterval == 0) await coach.StepAsync(default);
-            if (drills.LastOrDefault() != session.CurrentDrill) drills.Add(session.CurrentDrill);
+            if (drills.LastOrDefault().Drill != session.CurrentDrill) drills.Add((session.CurrentDrill, state.GameTime));
         }
         return (session, learner, drills);
     }
@@ -247,13 +253,31 @@ public class CoachTests
             var (s, learner, drills) = await Play(skill, seed: 5, minutes: 10);
             _output.WriteLine($"skill {skill}: {s.DifficultyLevel}, LH {s.LastHitPercentage:F0}%, dodge {s.DodgePercentage:F0}%, " +
                               $"deaths {s.Deaths}, kills {s.EnemiesKilled}, advice {s.AdviceGiven}, " +
-                              $"level changes {s.DifficultyAdjustments}, drills {string.Join(">", drills)}");
+                              $"level changes {s.DifficultyAdjustments}, drills {string.Join(">", drills.Select(d => $"{d.Drill}@{d.Start:F0}"))}");
             foreach (var a in learner.Stats) _output.WriteLine($"    {a.AdviceKey} {a.TimesEffective}/{a.TimesGiven}");
 
             Assert.True(learner.ExperienceCount > 0);
             Assert.Contains(s.AdviceHistory, a => a.WasEffective != null);
             if (skill >= 1) Assert.True(s.DifficultyLevel >= DifficultyLevel.Expert);
             if (skill <= 0.02) Assert.Equal(DifficultyLevel.Beginner, s.DifficultyLevel);
+        }
+    }
+
+    [Theory]
+    [InlineData(0.3)]
+    [InlineData(0.1)]
+    [InlineData(0.02)]
+    public async Task Player_gets_a_minute_for_every_drill(double skill)
+    {
+        for (var seed = 1; seed <= 5; seed++)
+        {
+            var (_, _, drills) = await Play(skill, seed, minutes: 10);
+
+            // The opening drill is a diagnosis and does not have to last
+            Assert.True(drills.Count > 2, "The coach must still change drills");
+            Assert.True(drills[1].Start < 60, "The first real drill must not be delayed");
+            for (var i = 2; i < drills.Count; i++)
+                Assert.True(drills[i].Start - drills[i - 1].Start >= 59.9, $"{drills[i - 1]} -> {drills[i]}");
         }
     }
 
