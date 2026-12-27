@@ -26,6 +26,11 @@ public class LiveSession
 
     public DateTime LastActivity { get; set; } = DateTime.UtcNow;
 
+    /// <summary>
+    /// The tick being processed or sent. A slow connection delays only its own session.
+    /// </summary>
+    public Task CurrentTick { get; set; } = Task.CompletedTask;
+
     public bool IsRunning => Session.Status == SessionStatus.Active;
 }
 

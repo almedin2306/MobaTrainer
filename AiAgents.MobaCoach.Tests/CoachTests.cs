@@ -88,6 +88,19 @@ public class CoachTests
         Assert.Equal(0, new DifficultyAgent()
             .EvaluateDifficulty(Metrics(0, 0, samples: 4), DifficultyLevel.Advanced, 0.65, 0, 60).Direction);
 
+    [Fact]
+    public void Fleeing_from_a_melee_enemy_does_not_lead_into_a_skillshot()
+    {
+        var state = GameState.CreateNew(Guid.NewGuid());
+        state.Hero.MoveTo(new Position(3, 2));
+        state.Enemies.Add(Enemy.CreateMelee(new Position(4, 2)));
+        state.Projectiles.Add(new Projectile { X = 2, Y = 0, VelocityY = 3 }); // Falls down the column on the left
+
+        var advice = CoachingRules.GetAdviceCandidates(Metrics(80, 80), state, new DodgeInstruction("up", 1));
+
+        Assert.DoesNotContain("left", advice.Single(a => a.Key == "FleeFromMelee").Text);
+    }
+
     // ========== LEARNING ==========
 
     /// <summary>

@@ -41,9 +41,14 @@ public class GameLoopWorker : BackgroundService
         {
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
-                await Task.WhenAll(_registry.All.Where(s => s.IsRunning).Select(s => TickAsync(s, stoppingToken)));
+                // Do not wait for the ticks: one stalled browser would freeze the game of everybody else.
+                // A session whose previous tick is still being sent simply skips this one
+                foreach (var live in _registry.All.Where(s => s.IsRunning && s.CurrentTick.IsCompleted))
+                {
+                    live.CurrentTick = TickAsync(live, stoppingToken);
+                }
 
-                if (++ticks % CleanupEveryTicks == 0) await _coordinator.StopAbandonedAsync(stoppingToken);
+                if (++ticks % CleanupEveryTicks == 0) await CleanUpAsync(stoppingToken);
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -58,7 +63,31 @@ public class GameLoopWorker : BackgroundService
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         await base.StopAsync(cancellationToken);
-        foreach (var live in _registry.All.ToList()) await _coordinator.StopAsync(live, cancellationToken);
+
+        foreach (var live in _registry.All.ToList())
+        {
+            try
+            {
+                await _coordinator.StopAsync(live, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Could not save session {SessionId} on shutdown", live.Session.Id);
+            }
+        }
+    }
+
+    private async Task CleanUpAsync(CancellationToken ct)
+    {
+        try
+        {
+            await _coordinator.StopAbandonedAsync(ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            // An exception that leaves ExecuteAsync shuts down the whole server. Try again in a minute
+            _logger.LogError(ex, "Could not close abandoned sessions");
+        }
     }
 
     private async Task TickAsync(LiveSession live, CancellationToken ct)
@@ -71,7 +100,11 @@ public class GameLoopWorker : BackgroundService
             await GameHub.BroadcastAsync(_hub, tick, ct);
             if (tick.Coach is { } coach) Log(coach);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Normal shutdown
+        }
+        catch (Exception ex)
         {
             // A problem in one session must not stop the others
             _logger.LogError(ex, "Tick failed in session {SessionId}", live.Session.Id);

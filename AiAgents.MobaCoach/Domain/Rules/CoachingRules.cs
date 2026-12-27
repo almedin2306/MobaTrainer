@@ -208,7 +208,7 @@ public static class CoachingRules
 
         if (melee != null && DistanceTo(melee.Position) <= 1)
         {
-            var away = DirectionAwayFrom(hero.Position, melee.Position);
+            var away = DirectionAwayFrom(state, melee.Position);
 
             Add("FleeFromMelee", $"Move {away} - melee enemy!",
                 "A melee enemy is next to you and hits for heavy damage", AdvicePriority.Urgent, AdviceTarget.Survival);
@@ -224,7 +224,7 @@ public static class CoachingRules
         if (metrics.CurrentHealthPercentage < 30 && !hero.Position.IsInSafeZone)
         {
             Add("RetreatLowHealth", "Move to the safe zone (left side)!",
-                "Health is critically low", AdvicePriority.High, AdviceTarget.Survival);
+                "Health is critically low. It recovers there after 4s without being hit", AdvicePriority.High, AdviceTarget.Survival);
         }
 
         if (state.GetLastHittableMinions().FirstOrDefault() is { } ready)
@@ -295,10 +295,12 @@ public static class CoachingRules
         return advice;
     }
 
-    private static string DirectionAwayFrom(Position hero, Position threat)
+    private static string DirectionAwayFrom(GameState state, Position threat)
     {
+        var hero = state.Hero.Position;
         var best = hero.GetAdjacentPositions()
             .OrderByDescending(p => p.ManhattanDistanceTo(threat))
+            .ThenByDescending(p => ThreatForecast.EarliestImpact(state, p) > 1.5) // Not into a projectile
             .ThenBy(p => p.X) // The safe zone is on the left
             .First();
 

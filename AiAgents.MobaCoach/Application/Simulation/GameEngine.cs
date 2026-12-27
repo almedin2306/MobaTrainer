@@ -25,6 +25,7 @@ public static class GameEngine
 
         ProcessPlayerActions(state, session);
         MoveHero(state);
+        if (state.Hero.Position.IsInSafeZone) state.Hero.Rest(DeltaTime);
 
         UpdateMinions(state);
         UpdateSkillshots(state);
@@ -90,9 +91,18 @@ public static class GameEngine
 
         if (state.DoubleDashActive && next != from)
         {
-            next = new Position(from.X + 2 * (next.X - from.X), from.Y + 2 * (next.Y - from.Y));
+            // Two steps along the path. A target one cell away (every key press) is overshot on purpose
+            if (next == target)
+            {
+                next = new Position(from.X + 2 * (next.X - from.X), from.Y + 2 * (next.Y - from.Y));
+                state.MoveTarget = null;
+            }
+            else
+            {
+                next = next.MoveTowards(target);
+            }
+
             state.DoubleDashActive = false;
-            state.MoveTarget = null;
         }
 
         if (next != from)
@@ -312,7 +322,7 @@ public static class GameEngine
         state.TimeSinceLastMinionSpawn += DeltaTime;
         if (HasMinions(state.CurrentDrill)
             && state.Minions.Count < MaxMinions
-            && state.TimeSinceLastMinionSpawn >= settings.MinionSpawnInterval)
+            && Cooldown.IsOver(state.TimeSinceLastMinionSpawn, settings.MinionSpawnInterval))
         {
             state.SpawnMinion();
         }
@@ -320,7 +330,7 @@ public static class GameEngine
         state.TimeSinceLastSkillshot += DeltaTime;
         if (HasSkillshots(state.CurrentDrill)
             && state.Projectiles.Count < MaxSkillshots
-            && state.TimeSinceLastSkillshot >= settings.SkillshotInterval)
+            && Cooldown.IsOver(state.TimeSinceLastSkillshot, settings.SkillshotInterval))
         {
             state.FireSkillshot();
         }
@@ -334,7 +344,7 @@ public static class GameEngine
 
         state.TimeSinceLastEnemySpawn += DeltaTime;
         if (state.Enemies.Count < settings.EnemyCount
-            && state.TimeSinceLastEnemySpawn >= state.NextEnemySpawnInterval)
+            && Cooldown.IsOver(state.TimeSinceLastEnemySpawn, state.NextEnemySpawnInterval))
         {
             state.SpawnEnemy();
             state.NextEnemySpawnInterval = 0;

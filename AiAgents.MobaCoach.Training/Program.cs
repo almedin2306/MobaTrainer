@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using AiAgents.MobaCoach.Application.Interfaces;
 using AiAgents.MobaCoach.Application.Learning;
 using AiAgents.MobaCoach.Domain.Entities;
@@ -8,6 +9,8 @@ using AiAgents.MobaCoach.Training;
 
 // dotnet run -c Release -- train [output.json] [decisions] [seed]   Train a new policy, then compare it
 // dotnet run -c Release                                             Compare the shipped policy with the baselines
+
+CultureInfo.CurrentCulture = CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
 
 QLearningDodgePolicy? learned;
 

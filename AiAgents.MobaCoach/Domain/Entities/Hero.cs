@@ -1,3 +1,4 @@
+using AiAgents.MobaCoach.Domain.Rules;
 using AiAgents.MobaCoach.Domain.ValueObjects;
 
 namespace AiAgents.MobaCoach.Domain.Entities;
@@ -7,6 +8,17 @@ namespace AiAgents.MobaCoach.Domain.Entities;
 /// </summary>
 public class Hero
 {
+    /// <summary>
+    /// Seconds without damage before health starts to recover in the safe zone
+    /// </summary>
+    public const double RecoveryDelay = 4.0;
+
+    public const double RecoveryPerSecond = 20.0;
+
+    public double TimeSinceLastDamage { get; private set; } = 999;
+
+    private double _pendingHealing;
+
     /// <summary>
     /// Unique identifier
     /// </summary>
@@ -50,7 +62,7 @@ public class Hero
     /// <summary>
     /// Whether enough time has passed to take another step
     /// </summary>
-    public bool CanMove => TimeSinceLastMove >= 1.0 / MoveSpeed - 1e-9;
+    public bool CanMove => Cooldown.IsOver(TimeSinceLastMove, 1.0 / MoveSpeed);
 
     /// <summary>
     /// Time between attacks (seconds)
@@ -90,7 +102,7 @@ public class Hero
     /// <summary>
     /// Check if hero can attack
     /// </summary>
-    public bool CanAttack => TimeSinceLastAttack >= AttackCooldown;
+    public bool CanAttack => Cooldown.IsOver(TimeSinceLastAttack, AttackCooldown);
 
     /// <summary>
     /// Check if ability 1 is ready
@@ -116,6 +128,8 @@ public class Hero
         CurrentHealth = MaxHealth;
         TimeSinceLastAttack = AttackCooldown; // Can attack immediately
         TimeSinceLastMove = 999;
+        TimeSinceLastDamage = 999;
+        _pendingHealing = 0;
         Ability1CooldownRemaining = 0;
         Ability2CooldownRemaining = 0;
     }
@@ -126,6 +140,23 @@ public class Hero
     public void TakeDamage(int damage)
     {
         CurrentHealth = Math.Max(0, CurrentHealth - damage);
+        TimeSinceLastDamage = 0;
+        _pendingHealing = 0;
+    }
+
+    /// <summary>
+    /// Recover health while resting in the safe zone. Starts only after a few seconds without damage,
+    /// so standing there does not replace dodging.
+    /// </summary>
+    public void Rest(double deltaTime)
+    {
+        if (!IsAlive || !Cooldown.IsOver(TimeSinceLastDamage, RecoveryDelay)) return;
+
+        // Health is an integer; carry the fraction over to the next tick
+        _pendingHealing += RecoveryPerSecond * deltaTime;
+        var healing = (int)(_pendingHealing + 1e-9);
+        _pendingHealing -= healing;
+        CurrentHealth = Math.Min(MaxHealth, CurrentHealth + healing);
     }
 
     /// <summary>
@@ -174,8 +205,9 @@ public class Hero
     {
         TimeSinceLastAttack += deltaTime;
         TimeSinceLastMove += deltaTime;
-        Ability1CooldownRemaining = Math.Max(0, Ability1CooldownRemaining - deltaTime);
-        Ability2CooldownRemaining = Math.Max(0, Ability2CooldownRemaining - deltaTime);
+        TimeSinceLastDamage += deltaTime;
+        Ability1CooldownRemaining = Cooldown.Reduce(Ability1CooldownRemaining, deltaTime);
+        Ability2CooldownRemaining = Cooldown.Reduce(Ability2CooldownRemaining, deltaTime);
     }
 
     /// <summary>

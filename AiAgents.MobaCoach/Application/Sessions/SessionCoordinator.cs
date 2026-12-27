@@ -103,10 +103,13 @@ public class SessionCoordinator
         await live.Gate.WaitAsync(ct);
         try
         {
-            if (live.Session.EndedAt != null) return;
+            if (_registry.Find(live.Session.Id) == null) return;
 
-            live.Session.End(cancelled: live.Session.StartedAt == null);
-            await SaveAsync(live, ct);
+            // When an earlier attempt could not save, the session has ended but is still registered
+            if (live.Session.EndedAt == null) live.Session.End(cancelled: live.Session.StartedAt == null);
+
+            // Not cancellable: a browser closing the request must not lose the session
+            await SaveAsync(live, CancellationToken.None);
             _registry.Remove(live.Session.Id);
         }
         finally
@@ -154,6 +157,27 @@ public class SessionCoordinator
         }
     }
 
+    /// <summary>
+    /// Forget what was learned about a player, also in sessions that are open right now
+    /// </summary>
+    public async Task ForgetPlayerAsync(string playerId, CancellationToken ct)
+    {
+        await _adviceStats.ClearAsync(playerId, ct);
+
+        foreach (var live in _registry.All.Where(l => l.Session.PlayerId == playerId).ToList())
+        {
+            await live.Gate.WaitAsync(ct);
+            try
+            {
+                await live.Coach.Learner.ResetAsync(ct);
+            }
+            finally
+            {
+                live.Gate.Release();
+            }
+        }
+    }
+
     private async Task<bool> TransitionAsync(
         LiveSession live, SessionStatus expected, Action<TrainingSession> change, CancellationToken ct)
     {
@@ -164,7 +188,7 @@ public class SessionCoordinator
 
             change(live.Session);
             live.LastActivity = DateTime.UtcNow;
-            await SaveAsync(live, ct);
+            await SaveAsync(live, CancellationToken.None);
             return true;
         }
         finally

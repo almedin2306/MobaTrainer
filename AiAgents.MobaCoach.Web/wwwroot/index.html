@@ -73,6 +73,15 @@
             transition: all 0.3s;
         }
 
+        .btn-small {
+            padding: 6px;
+            margin-top: 8px;
+            font-size: 0.8rem;
+            font-weight: normal;
+            background: rgba(255, 255, 255, 0.1);
+            color: #ccc;
+        }
+
         .btn-primary {
             background: linear-gradient(135deg, #00d9ff, #0099cc);
             color: #000;
@@ -539,6 +548,7 @@
                         <li><kbd>Space</kbd> - Attack nearest target</li>
                         <li>A minion glows yellow when one hit will kill it. Killing it earns the last-hit</li>
                         <li>The red area around a skillshot is its hitbox. Step out of its path</li>
+                        <li>Health recovers in the green safe zone after 4s without being hit</li>
                         <li><kbd>Q</kbd> - Long-range attack (4 squares, 15s CD)</li>
                         <li><kbd>E</kbd> - Double dash (next move = 2 squares, 20s CD)</li>
                     </ul>
@@ -593,6 +603,7 @@
                     <thead><tr><th>Advice</th><th>Helped</th><th>Estimate</th></tr></thead>
                     <tbody id="learnedAdvice"></tbody>
                 </table>
+                <button class="btn btn-small" id="btnForget" onclick="forgetLearning()">Forget what works for me</button>
 
                 <h3 style="color: #00d9ff; margin: 15px 0 10px;">🗓️ Past Sessions</h3>
                 <table class="small-table">
@@ -620,6 +631,7 @@
         let connection = null;
         let sessionId = null;
         let playerId = null;
+        let shownPlayer = 'default'; // Whose progress is in the tables
         let status = 'None';
         let gameState = null;
         let canvas, ctx;
@@ -714,28 +726,50 @@
             connection.on('GameState', handleGameState);
             connection.on('CoachUpdate', handleCoachUpdate);
             connection.on('JoinedSession', handleJoinedSession);
-            connection.on('Error', handleError);
+            connection.on('SessionNotFound', () => sessionGone());
 
-            connection.onclose(() => updateConnectionStatus('disconnected'));
+            // Automatic reconnecting gives up after about 40 seconds. Keep trying, the server may be restarting
+            connection.onclose(connect);
             connection.onreconnecting(() => updateConnectionStatus('connecting'));
             connection.onreconnected(async () => {
-                updateConnectionStatus('connected');
-                if (!sessionId) return;
-
-                // A new connection is not in the session group yet. The server paused the game meanwhile
-                await connection.invoke('JoinSession', sessionId);
-                addLog('Reconnected. The game was paused', 'advice');
+                await handleConnected();
             });
 
-            connection.start()
-                .then(() => {
-                    updateConnectionStatus('connected');
-                    console.log('SignalR connected');
-                })
-                .catch(err => {
-                    console.error('SignalR connection error:', err);
-                    updateConnectionStatus('disconnected');
-                });
+            connect();
+        }
+
+        async function connect() {
+            updateConnectionStatus('disconnected');
+            while (connection.state === signalR.HubConnectionState.Disconnected) {
+                try {
+                    await connection.start();
+                    await handleConnected();
+                    return;
+                } catch (err) {
+                    console.warn('SignalR connection error:', err);
+                    await new Promise(resolve => setTimeout(resolve, 3000));
+                }
+            }
+        }
+
+        async function handleConnected() {
+            updateConnectionStatus('connected');
+            if (!sessionId) return;
+
+            // A new connection is not in the session group yet. The server normally paused the game meanwhile
+            await guarded(async () => {
+                await connection.invoke('JoinSession', sessionId);
+                if (sessionId) addLog('Reconnected', 'advice');
+            });
+        }
+
+        // The server closed the session: it restarted, or the game was paused for too long
+        function sessionGone() {
+            if (!sessionId) return;
+            sessionId = null;
+            setStatus('Ended');
+            addLog('This session has ended on the server. Create a new one to go on', 'hit');
+            loadProgress(playerId);
         }
 
         function updateConnectionStatus(status) {
@@ -754,7 +788,11 @@
                 body: body ? JSON.stringify(body) : undefined
             });
             const data = await response.json().catch(() => ({}));
-            if (!response.ok) throw new Error(data.message || data.title || `Request failed (${response.status})`);
+            if (!response.ok) {
+                const error = new Error(data.message || data.title || `Request failed (${response.status})`);
+                error.status = response.status;
+                throw error;
+            }
             return data;
         }
 
@@ -762,7 +800,9 @@
             try {
                 await action();
             } catch (err) {
-                addLog('Error: ' + err.message, 'hit');
+                // Only calls about the current session can answer 404
+                if (err.status === 404 && sessionId) sessionGone();
+                else addLog('Error: ' + err.message, 'hit');
             }
         }
 
@@ -772,6 +812,9 @@
 
         function createSession(watchAi) {
             return guarded(async () => {
+                // Without a connection the session could be created but never be played
+                if (connection.state !== signalR.HubConnectionState.Connected) throw new Error('Not connected to the server');
+
                 const name = currentPlayerName();
                 localStorage.setItem('playerName', name);
 
@@ -813,9 +856,10 @@
                 const result = await api('POST', `${API_BASE}/${sessionId}/stop`);
                 sessionId = null;
                 setStatus(result.status);
-                await connection.invoke('LeaveSession');
-                addLog(`Session finished: ${result.lastHitPercentage.toFixed(0)}% last-hits, ` +
-                    `${result.dodgePercentage.toFixed(0)}% dodged, ${result.csPerMinute.toFixed(1)} CS/min`, 'advice');
+                addLog(result.status === 'Cancelled' ? 'Session cancelled'
+                    : `Session finished: ${formatPercent(result.lastHitPercentage)} last-hits, ` +
+                      `${formatPercent(result.dodgePercentage)} dodged, ${result.csPerMinute.toFixed(1)} CS/min`, 'advice');
+                connection.invoke('LeaveSession').catch(err => console.warn(err));
                 loadProgress(playerId);
             });
         }
@@ -831,10 +875,22 @@
             document.getElementById('btnStart').disabled = status !== 'Initializing';
             document.getElementById('btnPause').disabled = !playing;
             document.getElementById('btnPause').textContent = status === 'Paused' ? '▶️ Resume' : '⏸️ Pause';
-            document.getElementById('btnStop').disabled = !playing;
+            document.getElementById('btnStop').disabled = !playing && status !== 'Initializing';
+        }
+
+        function forgetLearning() {
+            const player = shownPlayer;
+            if (!confirm(`Forget everything the coach learned about "${player}"? Past sessions are kept.`)) return;
+
+            return guarded(async () => {
+                await api('DELETE', `/api/player/learning?playerId=${encodeURIComponent(player)}`);
+                addLog(`The coach starts learning about ${player} from zero`, 'advice');
+                loadProgress(player);
+            });
         }
 
         function loadProgress(player) {
+            shownPlayer = player;
             return guarded(async () => {
                 const progress = await api('GET', `/api/player/progress?playerId=${encodeURIComponent(player)}`);
 
@@ -844,7 +900,7 @@
 
                 fillTable('pastSessions', progress.sessions.map(p =>
                     [new Date(p.createdAt).toLocaleDateString(), p.difficultyLevel,
-                        `${p.lastHitPercentage.toFixed(0)}%`, `${p.dodgePercentage.toFixed(0)}%`]),
+                        formatPercent(p.lastHitPercentage), formatPercent(p.dodgePercentage)]),
                     'No finished sessions yet');
             });
         }
@@ -940,7 +996,7 @@
 
         function setPercent(id, value) {
             const el = document.getElementById(id);
-            el.textContent = value === null ? '-' : value.toFixed(0) + '%';
+            el.textContent = formatPercent(value);
             el.className = 'metric-value';
             if (value === null) return;
             if (value < 40) el.classList.add('danger');
@@ -957,10 +1013,6 @@
         function handleJoinedSession(data) {
             showDrillAndLevel(data.currentDrill, data.difficultyLevel);
             setStatus(data.status);
-        }
-
-        function handleError(message) {
-            addLog('Error: ' + message, 'hit');
         }
 
         // ============================================================
@@ -1318,6 +1370,11 @@
                 `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
         }
 
+        // null = nothing was measured yet
+        function formatPercent(value) {
+            return value === null ? '-' : value.toFixed(0) + '%';
+        }
+
         function formatDrillName(drill) {
             const names = {
                 'None': 'No Drill',
@@ -1455,10 +1512,9 @@
             // Only ticks in which the agent decided or learned something
             if (!act && !wasEvaluation && learn.outcomes.length === 0) return;
 
-            const percent = v => v === null ? '-' : v.toFixed(0) + '%';
             const lines = [
                 ['#888', `Game: ${gameTime.toFixed(1)}s`],
-                ['#00ff88', `📡 SENSE: LH ${percent(sense.lastHitPct)} | Dodge ${percent(sense.dodgePct)} | HP ${percent(sense.healthPct)}`]
+                ['#00ff88', `📡 SENSE: LH ${formatPercent(sense.lastHitPct)} | Dodge ${formatPercent(sense.dodgePct)} | HP ${formatPercent(sense.healthPct)}`]
             ];
 
             if (wasEvaluation) {

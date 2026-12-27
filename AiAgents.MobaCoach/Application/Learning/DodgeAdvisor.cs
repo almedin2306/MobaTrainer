@@ -36,9 +36,11 @@ public static class DodgeAdvisor
         var x = hero.X + dx * steps;
         var y = hero.Y + dy * steps;
 
-        return x is >= 0 and < Position.GridWidth
-               && y is >= 0 and < Position.GridHeight
-               && ThreatForecast.EarliestImpact(state, new Position(x, y)) > SafeFor;
+        if (x is < 0 or >= Position.GridWidth || y is < 0 or >= Position.GridHeight) return false;
+
+        var cell = new Position(x, y);
+        return ThreatForecast.EarliestImpact(state, cell) > SafeFor
+               && !state.Enemies.Any(e => e is { IsAlive: true, Type: EnemyType.Melee } && e.Position == cell);
     }
 
     private static DodgeInstruction ToInstruction(DodgeMove move, int steps)

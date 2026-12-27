@@ -1,4 +1,5 @@
-﻿using AiAgents.MobaCoach.Domain.ValueObjects;
+﻿using AiAgents.MobaCoach.Domain.Rules;
+using AiAgents.MobaCoach.Domain.ValueObjects;
 
 namespace AiAgents.MobaCoach.Domain.Entities;
 
@@ -97,7 +98,7 @@ public class Enemy
     /// <summary>
     /// Check if enemy can attack
     /// </summary>
-    public bool CanAttack => TimeSinceLastAttack >= AttackCooldown;
+    public bool CanAttack => Cooldown.IsOver(TimeSinceLastAttack, AttackCooldown);
 
     /// <summary>
     /// Health percentage (0-100)
@@ -165,7 +166,7 @@ public class Enemy
     /// </summary>
     public bool TryMoveTowards(Position target, double deltaTime)
     {
-        if (TimeSinceLastMove < MoveInterval) return false;
+        if (!Cooldown.IsOver(TimeSinceLastMove, MoveInterval)) return false;
 
         var newPos = Position.MoveTowards(target);
         if (newPos != Position)

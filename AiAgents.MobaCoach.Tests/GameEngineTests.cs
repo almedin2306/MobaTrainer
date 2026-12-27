@@ -179,4 +179,63 @@ public class GameEngineTests
         Assert.True(compared > 4000);
         Assert.Equal(0, disagreements);
     }
+
+    [Fact]
+    public void Attack_is_ready_again_after_exactly_its_cooldown()
+    {
+        Assert.True(_state.Hero.TryAttack());
+        Run(7);
+        Assert.False(_state.Hero.CanAttack);
+        Run(1); // 0.8 s
+        Assert.True(_state.Hero.CanAttack);
+    }
+
+    [Fact]
+    public void Abilities_are_ready_again_after_exactly_their_cooldown()
+    {
+        _state.Hero.TryUseAbility1();
+        _state.Hero.TryUseAbility2();
+        Run(149);
+        Assert.False(_state.Hero.CanUseAbility1);
+        Run(1); // 15 s
+        Assert.True(_state.Hero.CanUseAbility1);
+        Run(49);
+        Assert.False(_state.Hero.CanUseAbility2);
+        Run(1); // 20 s
+        Assert.True(_state.Hero.CanUseAbility2);
+    }
+
+    [Theory]
+    [InlineData(1, 60, true)]
+    [InlineData(1, 30, false)] // Only after 4 s without being hit
+    [InlineData(4, 60, false)]
+    public void Health_recovers_only_in_the_safe_zone(int x, int ticks, bool recovers)
+    {
+        _state.Hero.MoveTo(new Position(x, 2));
+        _state.Hero.TakeDamage(300);
+        Run(ticks);
+        Assert.Equal(recovers, _state.Hero.CurrentHealth > 200);
+        Run(400);
+        Assert.InRange(_state.Hero.CurrentHealth, 200, _state.Hero.MaxHealth);
+    }
+
+    [Fact]
+    public void Dash_towards_a_far_click_goes_on_walking()
+    {
+        Do(PlayerActionType.Ability2);
+        _state.EnqueueAction(new PlayerAction { Type = PlayerActionType.Move, TargetPosition = new Position(6, 2) });
+        Run(1);
+        Assert.Equal(3, _state.Hero.Position.X);
+        Run(10);
+        Assert.Equal(new Position(6, 2), _state.Hero.Position);
+    }
+
+    [Fact]
+    public void Dash_around_a_corner_does_not_overshoot()
+    {
+        Do(PlayerActionType.Ability2);
+        _state.EnqueueAction(new PlayerAction { Type = PlayerActionType.Move, TargetPosition = new Position(2, 3) });
+        Run(5);
+        Assert.Equal(new Position(2, 3), _state.Hero.Position);
+    }
 }

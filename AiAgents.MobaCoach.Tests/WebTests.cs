@@ -6,6 +6,9 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using AiAgents.MobaCoach.Application.Learning;
+using AiAgents.MobaCoach.Application.Sessions;
 using AiAgents.MobaCoach.Domain.Entities;
 using AiAgents.MobaCoach.Infrastructure;
 using Xunit;
@@ -58,6 +61,9 @@ public abstract class WebTestBase : IDisposable
         await hub.InvokeAsync("JoinSession", Guid.Parse(session));
         return hub;
     }
+
+    protected LiveSession Live(string session) =>
+        _app.Services.GetRequiredService<LiveSessionRegistry>().Find(Guid.Parse(session))!;
 
     protected MobaCoachDbContext OpenDatabase() =>
         new(new DbContextOptionsBuilder<MobaCoachDbContext>().UseSqlite($"Data Source={_database}").Options);
@@ -134,6 +140,29 @@ public class RequestTests : WebTestBase
         await Post($"/api/session/{id}/start");
         await hub.InvokeAsync("KeyboardMove", "right");
         await Task.WhenAll(moved.Task, coached.Task).WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task Coach_forgets_a_player_also_in_a_running_session()
+    {
+        var id = await Create("anna");
+        var learner = Live(id).Coach.Learner;
+        await learner.LearnFromExperienceAsync(new AdviceOutcome("LastHitNow", true), default);
+        await Post($"/api/session/{id}/start"); // Saves
+        Assert.Single((await Get("/api/player/progress?playerId=anna")).GetProperty("learned").EnumerateArray());
+
+        (await _http.DeleteAsync("/api/player/learning?playerId=anna")).EnsureSuccessStatusCode();
+
+        Assert.Empty((await Get("/api/player/progress?playerId=anna")).GetProperty("learned").EnumerateArray());
+        Assert.Equal(0.5, learner.GetEffectiveness("LastHitNow"));
+    }
+
+    [Fact]
+    public async Task Session_without_play_reports_no_percentages()
+    {
+        var result = await Get($"/api/session/{await Create("anna")}");
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("dodgePercentage").ValueKind);
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("lastHitPercentage").ValueKind);
     }
 
     [Fact]

@@ -14,6 +14,7 @@ dotnet run
 ```
 
 Open http://localhost:5000, enter a name, then choose **Create Session** and **Start Training**.
+Health recovers in the green safe zone after 4 seconds without being hit.
 **Watch AI Play** lets the trained agent play while the coach comments.
 
 The SQLite database `mobacoach.db` is created or upgraded automatically at startup.
@@ -42,6 +43,7 @@ The game advances every 100 ms (`GameEngine`), the coach thinks every 500 ms (`C
 **Which advice helps you** (online, no training step). Each kind of advice has an estimated success rate,
 the mean of a Beta distribution. It is stored in the database and carries over between sessions.
 "Helped" means a good result followed the advice. That is a correlation, not proof that the advice caused it.
+**Forget what works for me** resets this for the shown player.
 
 **How to dodge** (reinforcement learning, trained in advance). Tabular Q-learning on the real game engine.
 The policy is embedded as `Application/Learning/dodge-policy.json`. It gives the coach its dodge directions

@@ -88,22 +88,21 @@ public class EfAdviceStatsStore : IAdviceStatsStore
     public async Task AddAsync(IReadOnlyCollection<AdviceEffectiveness> observations, CancellationToken ct)
     {
         await using var db = await _factory.CreateDbContextAsync(ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
 
+        // Let the database add up. Reading first would lose counts when two sessions of a player save together
         foreach (var o in observations)
         {
-            var stored = await db.AdviceEffectiveness.FindAsync(new object[] { o.PlayerId, o.AdviceKey }, ct);
-            if (stored == null)
-            {
-                db.AdviceEffectiveness.Add(o);
-            }
-            else
-            {
-                stored.TimesGiven += o.TimesGiven;
-                stored.TimesEffective += o.TimesEffective;
-            }
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO AdviceEffectiveness (PlayerId, AdviceKey, TimesGiven, TimesEffective)
+                VALUES ({o.PlayerId}, {o.AdviceKey}, {o.TimesGiven}, {o.TimesEffective})
+                ON CONFLICT (PlayerId, AdviceKey) DO UPDATE SET
+                    TimesGiven = TimesGiven + excluded.TimesGiven,
+                    TimesEffective = TimesEffective + excluded.TimesEffective
+                """, ct);
         }
 
-        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
     }
 
     public async Task ClearAsync(string playerId, CancellationToken ct)

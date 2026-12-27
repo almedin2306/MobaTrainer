@@ -32,7 +32,7 @@ public class GameHub : Hub
         var live = _registry.Find(sessionId);
         if (live == null)
         {
-            await Clients.Caller.SendAsync("Error", "Session not found");
+            await Clients.Caller.SendAsync("SessionNotFound");
             return;
         }
 

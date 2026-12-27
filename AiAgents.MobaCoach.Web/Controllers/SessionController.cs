@@ -85,11 +85,13 @@ public class PlayerController : ControllerBase
 {
     private readonly ISessionStore _sessions;
     private readonly IAdviceStatsStore _adviceStats;
+    private readonly SessionCoordinator _coordinator;
 
-    public PlayerController(ISessionStore sessions, IAdviceStatsStore adviceStats)
+    public PlayerController(ISessionStore sessions, IAdviceStatsStore adviceStats, SessionCoordinator coordinator)
     {
         _sessions = sessions;
         _adviceStats = adviceStats;
+        _coordinator = coordinator;
     }
 
     [HttpGet("progress")]
@@ -107,7 +109,7 @@ public class PlayerController : ControllerBase
     [HttpDelete("learning")]
     public async Task<IActionResult> ResetLearning(string playerId, CancellationToken ct)
     {
-        await _adviceStats.ClearAsync(playerId, ct);
+        await _coordinator.ForgetPlayerAsync(playerId, ct);
         return NoContent();
     }
 }
@@ -139,8 +141,8 @@ public record SessionResponse
     public DateTime CreatedAt { get; init; }
     public DateTime? EndedAt { get; init; }
     public double GameTimeSeconds { get; init; }
-    public double LastHitPercentage { get; init; }
-    public double DodgePercentage { get; init; }
+    public double? LastHitPercentage { get; init; } // null = there was nothing to measure
+    public double? DodgePercentage { get; init; }
     public double CsPerMinute { get; init; }
     public int Deaths { get; init; }
     public double BestScore { get; init; }
@@ -155,8 +157,8 @@ public record SessionResponse
         CreatedAt = s.CreatedAt,
         EndedAt = s.EndedAt,
         GameTimeSeconds = s.GameTimeSeconds,
-        LastHitPercentage = s.LastHitPercentage,
-        DodgePercentage = s.DodgePercentage,
+        LastHitPercentage = s.TotalMinionDeaths > 0 ? s.LastHitPercentage : null,
+        DodgePercentage = s.TotalSkillshotsFired > 0 ? s.DodgePercentage : null,
         CsPerMinute = s.CsPerMinute,
         Deaths = s.Deaths,
         BestScore = s.BestScore
